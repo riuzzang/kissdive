@@ -1,0 +1,10 @@
+/target
+
+# Machine-specific build settings (see README: Windows path length)
+/.cargo/config.toml
+
+# Local experiment leftovers
+mcp.spike.json
+
+# Packaged releases
+/dist

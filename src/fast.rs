@@ -1,0 +1,263 @@
+//! The fast path: simple spoken commands done at once by rule, without asking Claude.
+//!
+//! A rule fires only when the whole utterance is that command. Anything longer, compound or
+//! unclear returns `None` and goes to Claude.
+
+use anyhow::Result;
+
+use crate::{input, win};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// A key combination, pressed `times` times.
+    Key { combo: &'static str, times: u32 },
+    /// Something for the Run box: an app name or a URL.
+    Launch(&'static str),
+    Type(String),
+}
+
+/// Spoken phrase (spaces removed, endings stripped) -> key combination.
+const KEYS: &[(&[&str], &str, u32)] = &[
+    (&["엔터", "엔터키", "입력", "확인"], "enter", 1),
+    (&["탭", "탭키"], "tab", 1),
+    (&["이에스씨", "이스케이프", "esc"], "esc", 1),
+    (&["스페이스", "스페이스바"], "space", 1),
+    (&["백스페이스", "한글자지워"], "backspace", 1),
+    (&["복사", "복사하기"], "ctrl+c", 1),
+    (&["붙여넣기", "붙여넣어", "붙여"], "ctrl+v", 1),
+    (&["잘라내기", "잘라내"], "ctrl+x", 1),
+    (&["실행취소", "되돌려", "되돌리기", "방금거취소"], "ctrl+z", 1),
+    (&["다시실행"], "ctrl+y", 1),
+    (&["전체선택", "모두선택", "다선택"], "ctrl+a", 1),
+    (&["저장", "저장하기"], "ctrl+s", 1),
+    (&["새탭", "새탭열어", "탭새로열어"], "ctrl+t", 1),
+    (&["탭닫아", "탭닫기", "이탭닫아"], "ctrl+w", 1),
+    (&["다음탭"], "ctrl+tab", 1),
+    (&["이전탭"], "ctrl+shift+tab", 1),
+    (&["창닫아", "창닫기", "이창닫아", "닫아", "프로그램닫아", "종료"], "alt+f4", 1),
+    (&["창최대화", "최대화", "창크게", "창키워"], "win+up", 1),
+    (&["창최소화", "최소화", "창내려"], "win+down", 2),
+    (&["바탕화면", "바탕화면보여", "바탕화면으로"], "win+d", 1),
+    (&["창전환", "다음창", "창바꿔", "이전창"], "alt+tab", 1),
+    (&["새로고침", "새로고쳐"], "f5", 1),
+    (&["뒤로", "뒤로가기", "뒤로가"], "alt+left", 1),
+    (&["앞으로", "앞으로가기", "앞으로가"], "alt+right", 1),
+    (&["아래로", "내려", "스크롤내려", "아래로내려", "페이지다운", "밑으로"], "pagedown", 1),
+    (&["위로", "올려", "스크롤올려", "위로올려", "페이지업"], "pageup", 1),
+    (&["맨위로", "맨위", "처음으로"], "ctrl+home", 1),
+    (&["맨아래로", "맨아래", "맨밑으로", "끝으로"], "ctrl+end", 1),
+    (&["화면캡처", "캡처", "스크린샷", "화면찍어"], "win+shift+s", 1),
+    (&["시작메뉴", "시작메뉴열어"], "win", 1),
+    (&["볼륨올려", "소리키워", "소리올려", "볼륨키워", "소리크게"], "volumeup", 3),
+    (&["볼륨내려", "소리줄여", "소리내려", "볼륨줄여", "소리작게"], "volumedown", 3),
+    (&["음소거", "소리꺼", "조용히"], "volumemute", 1),
+    (&["재생", "일시정지", "멈춰", "재생멈춰", "정지"], "playpause", 1),
+    (&["다음곡", "다음노래"], "nexttrack", 1),
+    (&["이전곡", "이전노래"], "prevtrack", 1),
+];
+
+/// Spoken app name -> what to hand to the Run box.
+const APPS: &[(&[&str], &str)] = &[
+    (&["계산기"], "calc"),
+    (&["메모장"], "notepad"),
+    (&["크롬", "구글크롬"], "chrome"),
+    (&["엣지"], "msedge"),
+    (&["탐색기", "파일탐색기", "내컴퓨터", "내pc"], "explorer"),
+    (&["그림판"], "mspaint"),
+    (&["설정", "윈도우설정"], "ms-settings:"),
+    (&["작업관리자"], "taskmgr"),
+    (&["터미널"], "wt"),
+    (&["유튜브"], "https://www.youtube.com"),
+    (&["구글"], "https://www.google.com"),
+    (&["네이버"], "https://www.naver.com"),
+];
+
+const FILLERS: &[&str] = &["음", "어", "아", "자", "그리고", "이제", "그럼", "그다음", "다음", "여기서", "지금"];
+/// Polite and trailing bits that do not change the command. Longest first.
+const ENDINGS: &[&str] = &[
+    "해주세요", "해줄래", "해줘요", "주세요", "눌러줘", "쳐줘", "해줘", "해봐", "줄래", "줘요", "눌러", "하자",
+    "해라", "줘", "봐", "쳐", "해", "요", "좀", "를", "을", "키",
+];
+const LAUNCH_VERBS: &[&str] = &["열어", "실행", "켜", "띄워", "틀어", "열기", "시작"];
+const TYPE_VERBS: &[&str] = &["입력", "써", "적어", "쳐", "타이핑"];
+
+/// Lowercase, no spaces, no punctuation.
+fn squash(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Drop leading whole words that are only hesitation: "음, 그리고 엔터" -> "엔터".
+fn strip_fillers<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let mut rest = words;
+    while rest.len() > 1 && FILLERS.contains(&squash(rest[0]).as_str()) {
+        rest = &rest[1..];
+    }
+    rest.to_vec()
+}
+
+/// Every form of `s` with zero or more endings taken off, shortest change first.
+fn without_endings(s: &str) -> Vec<&str> {
+    let mut forms = vec![s];
+    let mut cur = s;
+    'again: loop {
+        for e in ENDINGS {
+            if let Some(rest) = cur.strip_suffix(e) {
+                if !rest.is_empty() {
+                    cur = rest;
+                    forms.push(cur);
+                    continue 'again;
+                }
+            }
+        }
+        return forms;
+    }
+}
+
+fn has_final_consonant(c: char) -> bool {
+    let code = c as u32;
+    (0xAC00..=0xD7A3).contains(&code) && (code - 0xAC00) % 28 != 0
+}
+
+/// "안녕하세요라고 입력해줘" -> the text to type.
+fn dictation(text: &str) -> Option<String> {
+    let text = text.trim().trim_end_matches(['.', '!', '?', ',']);
+    let at = text.rfind("라고")?;
+    let tail = squash(&text[at + "라고".len()..]);
+    let is_type_verb = without_endings(&tail).iter().any(|t| TYPE_VERBS.contains(t));
+    if !is_type_verb {
+        return None;
+    }
+    let mut body = text[..at].trim_end();
+    // "책이라고": the 이 is grammar after a final consonant, not part of the text.
+    if let Some(before) = body.strip_suffix('이') {
+        let last = before.trim_end().chars().last();
+        if last.is_some_and(|c| has_final_consonant(c) || !('가'..='힣').contains(&c)) {
+            body = before.trim_end();
+        }
+    }
+    let body = body.trim_matches(['"', '\'', '“', '”', '‘', '’', ' ']);
+    (!body.is_empty()).then(|| body.to_string())
+}
+
+pub fn match_command(text: &str) -> Option<Action> {
+    if let Some(typed) = dictation(text) {
+        return Some(Action::Type(typed));
+    }
+    // "좀" as its own word is only politeness: "소리 좀 키워줘".
+    let words: Vec<&str> = text.split_whitespace().filter(|w| *w != "좀").collect();
+    let squashed = squash(&strip_fillers(&words).join(" "));
+    let core = squashed.as_str();
+    if core.is_empty() || core.chars().count() > 14 {
+        return None;
+    }
+    let forms = without_endings(core);
+
+    for form in &forms {
+        for (phrases, combo, times) in KEYS {
+            if phrases.contains(form) {
+                return Some(Action::Key { combo, times: *times });
+            }
+        }
+    }
+    for form in &forms {
+        for verb in LAUNCH_VERBS {
+            let Some(name) = form.strip_suffix(verb) else {
+                continue;
+            };
+            for name in without_endings(name) {
+                for (names, target) in APPS {
+                    if names.contains(&name) {
+                        return Some(Action::Launch(target));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Do it. Returns the short line to show the user.
+pub fn run(action: &Action) -> Result<String> {
+    match action {
+        Action::Key { combo, times } => {
+            for _ in 0..*times {
+                input::press_key(combo)?;
+            }
+            Ok(format!("⚡ {combo}"))
+        }
+        Action::Launch(target) => {
+            win::launch_app(target)?;
+            Ok(format!("⚡ {target} 열었습니다"))
+        }
+        Action::Type(text) => {
+            input::type_text(text)?;
+            Ok(format!("⚡ 입력: {text}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(combo: &'static str) -> Option<Action> {
+        Some(Action::Key { combo, times: 1 })
+    }
+
+    #[test]
+    fn keys_with_fillers_endings_and_punctuation() {
+        assert_eq!(match_command("그리고 엔터."), key("enter"));
+        assert_eq!(match_command("엔터를 쳐줘"), key("enter"));
+        assert_eq!(match_command("엔터 키 눌러 줘."), key("enter"));
+        assert_eq!(match_command("복사해줘"), key("ctrl+c"));
+        assert_eq!(match_command("붙여넣기 해 줘."), key("ctrl+v"));
+        assert_eq!(match_command("음, 창 닫아줘"), key("alt+f4"));
+        assert_eq!(match_command("저장해"), key("ctrl+s"));
+        assert_eq!(match_command("새로고침 해주세요"), key("f5"));
+        assert_eq!(match_command("뒤로 가줘"), key("alt+left"));
+        assert_eq!(match_command("아래로 좀 내려봐"), key("pagedown"));
+    }
+
+    #[test]
+    fn repeated_keys() {
+        assert_eq!(match_command("소리 좀 키워줘"), Some(Action::Key { combo: "volumeup", times: 3 }));
+    }
+
+    #[test]
+    fn launches_known_apps() {
+        assert_eq!(match_command("계산기 좀 열어봐."), Some(Action::Launch("calc")));
+        assert_eq!(match_command("크롬 열어줘"), Some(Action::Launch("chrome")));
+        assert_eq!(match_command("메모장을 실행해 줘"), Some(Action::Launch("notepad")));
+        assert_eq!(match_command("파일 탐색기 켜줘"), Some(Action::Launch("explorer")));
+        assert_eq!(match_command("유튜브 틀어줘"), Some(Action::Launch("https://www.youtube.com")));
+    }
+
+    #[test]
+    fn dictation_takes_the_text_before_rago() {
+        assert_eq!(match_command("안녕하세요라고 입력해줘"), Some(Action::Type("안녕하세요".into())));
+        assert_eq!(match_command("오늘 회의는 3시입니다 라고 써줘."), Some(Action::Type("오늘 회의는 3시입니다".into())));
+        assert_eq!(match_command("책이라고 적어줘"), Some(Action::Type("책".into())));
+        assert_eq!(match_command("아이라고 써 줘"), Some(Action::Type("아이".into())));
+    }
+
+    #[test]
+    fn everything_else_goes_to_claude() {
+        for text in [
+            "천상기 좀 열어봐.",
+            "포토샵 열어줘",
+            "계산기 닫고 오르카 포커스 맞춰줘 봐.",
+            "오르카에서 다음에 할 일이 뭔지를 물어보고 엔터를 쳐줘.",
+            "10 곱하기 8.",
+            "크롬 열고 유튜브에서 고양이 검색해줘",
+            "그 사람이 뭐라고 했는지 찾아줘",
+            "이 파일 저장하지 말고 닫아줘",
+            "",
+            "음.",
+        ] {
+            assert_eq!(match_command(text), None, "{text}");
+        }
+    }
+}
