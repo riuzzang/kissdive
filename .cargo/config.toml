@@ -1,0 +1,8 @@
+# Windows: link the C runtime statically. sherpa-onnx ships its Windows libraries built that
+# way (/MT), and everything in one program has to agree; it also means KissDive.exe needs no
+# Visual C++ runtime DLLs beside it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
