@@ -198,6 +198,7 @@ A bar appears at the top centre of the screen.
 | Do this | What happens |
 |---|---|
 | Click the bar | Starts listening. Speak; a short pause ends the command. |
+| Hold the bar and drag | Moves it. It stays on the screen and comes back to the same place next time. |
 | Click while it is listening | Stops listening. |
 | Click while it is working | Stops the running command. |
 | Click, or start talking, while it is speaking | Cuts the speech short. |

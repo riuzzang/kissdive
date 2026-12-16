@@ -2,6 +2,7 @@
 //! mouse pointer so it is easy to see where kissdive is pointing.
 
 use anyhow::{anyhow, Result};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::OnceLock;
 
@@ -14,11 +15,13 @@ use windows::Win32::Graphics::Gdi::{
     DrawTextW, Ellipse, EndPaint, FillRect, GetStockObject, InvalidateRect, SelectObject,
     SetBkMode, SetTextColor, SetWindowRgn, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
     DT_VCENTER, HGDIOBJ, LOGFONTW, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
+    CreateWindowExW, DefWindowProcW, GetWindowRect, SWP_NOZORDER, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_MOUSEMOVE, DestroyWindow, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
     GetSystemMetrics, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
     SetLayeredWindowAttributes, SetTimer, SetWindowPos, TranslateMessage, HWND_TOPMOST, IDC_HAND,
     LWA_ALPHA, LWA_COLORKEY, MA_NOACTIVATE, MSG, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE,
@@ -35,6 +38,51 @@ static ON_CLICK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 const KEY: COLORREF = COLORREF(0x00FF_00FF);
 const RING_TIMER: usize = 1;
 const RING_SIZE: i32 = 88;
+
+/// The pointer has to travel this far with the button held before a click turns into a drag.
+const DRAG_START: i32 = 4;
+
+/// A press on the bar that may turn into dragging it somewhere else.
+#[derive(Clone, Copy)]
+struct Press {
+    mouse: POINT,
+    origin: POINT,
+    dragging: bool,
+}
+
+thread_local! {
+    static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
+}
+
+/// Where the bar was last dragged to; the same file the macOS version keeps.
+fn position_file() -> std::path::PathBuf {
+    crate::platform::data_dir().join("bar-position.txt")
+}
+
+fn parse_position(text: &str) -> Option<(i32, i32)> {
+    let mut numbers = text.split_whitespace().map(|n| n.parse::<f64>());
+    match (numbers.next(), numbers.next()) {
+        (Some(Ok(x)), Some(Ok(y))) if x.is_finite() && y.is_finite() => Some((x.round() as i32, y.round() as i32)),
+        _ => None,
+    }
+}
+
+/// The nearest place to (x, y) where a bar of this size is wholly inside the area.
+fn keep_inside(x: i32, y: i32, size: (i32, i32), area: &RECT) -> (i32, i32) {
+    (
+        x.clamp(area.left, (area.right - size.0).max(area.left)),
+        y.clamp(area.top, (area.bottom - size.1).max(area.top)),
+    )
+}
+
+/// The usable part (without the taskbar) of the monitor nearest to a point.
+unsafe fn work_area_near(point: POINT) -> Option<RECT> {
+    unsafe {
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info.rcWork)
+    }
+}
 
 pub(crate) fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
@@ -80,13 +128,19 @@ pub fn run(on_click: impl Fn() + Send + Sync + 'static) -> Result<()> {
         });
 
         let (bw, bh) = (px(460), px(40));
+        // Top centre, unless the user dragged it somewhere else before.
+        let (x, y) = std::fs::read_to_string(position_file())
+            .ok()
+            .and_then(|text| parse_position(&text))
+            .and_then(|(x, y)| work_area_near(POINT { x, y }).map(|area| keep_inside(x, y, (bw, bh), &area)))
+            .unwrap_or(((GetSystemMetrics(SM_CXSCREEN) - bw) / 2, px(6)));
         let bar = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             bar_class,
             w!("kissdive"),
             WS_POPUP | WS_VISIBLE,
-            (GetSystemMetrics(SM_CXSCREEN) - bw) / 2,
-            px(6),
+            x,
+            y,
             bw,
             bh,
             None,
@@ -134,10 +188,60 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         match msg {
             // Clicking the bar must not take the keyboard away from the app being controlled.
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-            WM_LBUTTONUP => {
-                if let Some(f) = ON_CLICK.get() {
-                    f();
+            WM_LBUTTONDOWN => {
+                let (mut mouse, mut frame) = (POINT::default(), RECT::default());
+                if GetCursorPos(&mut mouse).is_ok() && GetWindowRect(hwnd, &mut frame).is_ok() {
+                    PRESS.set(Some(Press { mouse, origin: POINT { x: frame.left, y: frame.top }, dragging: false }));
+                    // Keep getting the mouse while the button is held, even off the bar.
+                    SetCapture(hwnd);
                 }
+                LRESULT(0)
+            }
+            // Holding the button and moving drags the bar to a new place.
+            WM_MOUSEMOVE => {
+                let (mut now, mut frame) = (POINT::default(), RECT::default());
+                if let Some(mut press) = PRESS.get() {
+                    if GetCursorPos(&mut now).is_ok() && GetWindowRect(hwnd, &mut frame).is_ok() {
+                        let (dx, dy) = (now.x - press.mouse.x, now.y - press.mouse.y);
+                        if press.dragging || dx.abs().max(dy.abs()) >= px(DRAG_START) {
+                            press.dragging = true;
+                            PRESS.set(Some(press));
+                            let size = (frame.right - frame.left, frame.bottom - frame.top);
+                            let (x, y) = (press.origin.x + dx, press.origin.y + dy);
+                            let (x, y) = work_area_near(now).map_or((x, y), |area| keep_inside(x, y, size, &area));
+                            let _ = SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            // A press let go without moving is a click; after a drag the new place is remembered.
+            WM_LBUTTONUP => {
+                let press = PRESS.take();
+                let _ = ReleaseCapture();
+                match press {
+                    Some(Press { dragging: true, .. }) => {
+                        let mut frame = RECT::default();
+                        if GetWindowRect(hwnd, &mut frame).is_ok() {
+                            let saved = std::fs::write(position_file(), format!("{} {}\n", frame.left, frame.top));
+                            if let Err(e) = saved {
+                                crate::log::line(format!("kissdive: could not remember the bar's place: {e}"));
+                            }
+                        }
+                    }
+                    Some(_) => {
+                        if let Some(f) = ON_CLICK.get() {
+                            f();
+                        }
+                    }
+                    // The button went down somewhere else.
+                    None => {}
+                }
+                LRESULT(0)
+            }
+            // Something else took the mouse away mid-press: forget the press.
+            WM_CAPTURECHANGED => {
+                PRESS.set(None);
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
@@ -281,5 +385,32 @@ unsafe extern "system" fn ring_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         SelectObject(hdc, old_brush);
         let _ = EndPaint(hwnd, &ps);
         LRESULT(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_place_is_two_numbers() {
+        assert_eq!(parse_position("120 48\n"), Some((120, 48)));
+        // The macOS version writes fractions; they are read too.
+        assert_eq!(parse_position("120.6 -48.2"), Some((121, -48)));
+        assert_eq!(parse_position("120"), None);
+        assert_eq!(parse_position("left top"), None);
+        assert_eq!(parse_position(""), None);
+    }
+
+    #[test]
+    fn the_bar_stays_wholly_inside_the_screen() {
+        let area = RECT { left: 0, top: 0, right: 2560, bottom: 1392 };
+        let size = (460, 40);
+        assert_eq!(keep_inside(1000, 500, size, &area), (1000, 500));
+        assert_eq!(keep_inside(-300, -20, size, &area), (0, 0));
+        assert_eq!(keep_inside(5000, 5000, size, &area), (2100, 1352));
+        // A second monitor to the left has negative coordinates.
+        let left = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
+        assert_eq!(keep_inside(-2500, 10, size, &left), (-1920, 10));
     }
 }
