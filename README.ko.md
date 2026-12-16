@@ -68,17 +68,17 @@ RTX 5060 Ti 기준 대략의 시간: 음성 인식 0.4~1.5초, 규칙 명령은 
 
 ## 설치
 
+받아서 바로 실행하는 파일은 아직 없습니다. 지금은 직접 빌드해야 합니다.
+
 1. Claude Code를 설치하고 로그인합니다 ([방법](#claude-code-연결)).
-2. [Releases](https://github.com/riuzzang/kissdive/releases) 페이지에서 `KissDive-…-windows-x64.zip`을 받아 아무 곳에나 압축을 풉니다.
-3. `KissDive.exe`를 실행합니다.
+2. 프로그램을 빌드합니다: [윈도우](#소스에서-빌드), [macOS](#macos에서-쓰기).
+3. 실행합니다 ([방법](#실행)).
 
 처음 실행하면 막대에 음성 모델을 받는 진행률이 표시됩니다 (약 1.1GB, 한 번만). 끝나면 막대를 클릭하고 말하면 됩니다.
 
-- **윈도우가 경고를 띄웁니다** ("Windows의 PC 보호"). 코드 서명이 없는 프로그램이라 그렇습니다.
-  *추가 정보* → *실행*을 누르거나, 아래 방법대로 소스에서 직접 빌드하세요.
 - Vulkan을 지원하는 그래픽카드가 필요합니다 (최근의 NVIDIA, AMD, Intel 그래픽이면 됩니다). 없으면 음성 인식이
   CPU로 돌아서 쓸 수 없을 만큼 느립니다.
-- 윈도우에 설치되는 것은 없습니다. 지우려면 폴더와 `%LOCALAPPDATA%\kissdive`를 삭제하면 됩니다.
+- 윈도우에 설치되는 것은 없습니다. 지우려면 빌드 폴더와 `%LOCALAPPDATA%\kissdive`를 삭제하면 됩니다.
 
 ## Claude Code 연결
 
@@ -134,7 +134,9 @@ cargo build --release --target-dir C:\skv
 보통의 프로젝트 폴더 아래에서 빌드하면 윈도우의 260자 경로 제한에 걸립니다. bindgen이 libclang을
 못 찾으면 `LIBCLANG_PATH`를 `C:\Program Files\LLVM\bin`으로 지정하세요.
 
-`tools\package.ps1`은 릴리스를 빌드하고 Releases 페이지에 올릴 zip을 만듭니다.
+`tools\package.ps1`은 릴리스를 빌드하고 `dist` 폴더에 zip으로 묶습니다. 다른 PC로 옮길 때 씁니다.
+이렇게 묶은 프로그램은 코드 서명이 없어서 그 PC에서 윈도우가 경고를 띄웁니다 ("Windows의 PC 보호").
+*추가 정보* → *실행*을 누르면 됩니다.
 
 ## macOS에서 쓰기
 

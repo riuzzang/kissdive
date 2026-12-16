@@ -70,18 +70,18 @@ that, a command through Claude takes 2–6 s, a multi-step one longer.
 
 ## Install
 
+There is no ready-made download yet, so for now you build it yourself.
+
 1. Install Claude Code and log in ([how](#connecting-claude-code)).
-2. Download `KissDive-…-windows-x64.zip` from the [Releases](https://github.com/riuzzang/kissdive/releases) page and unzip it anywhere.
-3. Run `KissDive.exe`.
+2. Build the program: [Windows](#build-from-source), [macOS](#using-it-on-macos).
+3. Run it ([how](#run)).
 
 On the first run the bar shows the speech model downloading (about 1.1 GB, once). After that, click the
 bar and talk.
 
-- **Windows will warn you** ("Windows protected your PC") because the program is not code-signed.
-  Choose *More info* → *Run anyway*, or build it yourself from the source below.
 - You need a graphics card with Vulkan support (any recent NVIDIA, AMD or Intel one). Without it the
   speech recognition falls back to the CPU and is far too slow.
-- Nothing is installed into Windows. To remove it, delete the folder and `%LOCALAPPDATA%\kissdive`.
+- Nothing is installed into Windows. To remove it, delete the build folder and `%LOCALAPPDATA%\kissdive`.
 
 ## Connecting Claude Code
 
@@ -138,7 +138,9 @@ cargo build --release --target-dir C:\skv
 Windows' 260 character path limit when built under a normal project folder. If bindgen cannot find
 libclang, set `LIBCLANG_PATH` to `C:\Program Files\LLVM\bin`.
 
-`tools\package.ps1` builds the release and packs the zip that goes on the Releases page.
+`tools\package.ps1` builds the release and packs it into a zip under `dist`, to copy to another PC.
+A program packed this way is not code-signed, so Windows warns about it on that PC ("Windows protected
+your PC"); choose *More info* → *Run anyway*.
 
 ## Using it on macOS
 
