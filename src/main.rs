@@ -7,16 +7,19 @@ mod coords;
 mod daemon;
 mod echo;
 mod fast;
+mod fetch;
 mod input;
 mod log;
 mod mcp;
 mod overlay;
+mod platform;
 mod screen;
+mod speaker;
 mod stt;
-mod tray;
 mod tts;
 mod ui;
-mod win;
+
+use platform::win;
 
 use anyhow::Result;
 
@@ -31,13 +34,7 @@ fn main() -> Result<()> {
         // Check the speech model on a recording: kissdive stt file.wav (16 kHz mono 16-bit).
         "stt" => {
             let path = std::env::args().nth(2).unwrap_or_default();
-            let bytes = std::fs::read(&path)?;
-            let samples: Vec<f32> = bytes
-                .get(44..)
-                .unwrap_or_default()
-                .chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
-                .collect();
+            let samples = read_wav(&path)?;
             let stt = stt::Stt::load()?;
             let started = std::time::Instant::now();
             println!("{}", stt.transcribe(&samples)?);
@@ -73,12 +70,56 @@ fn main() -> Result<()> {
         // Measure how well the PC's own sound is kept out of the microphone:
         // kissdive echotest "말할 문장". Speaks the sentence through the speakers while recording.
         "echotest" => echo_test(&std::env::args().skip(2).collect::<Vec<_>>().join(" ")),
+        // Compare voices: kissdive voice a.wav b.wav ... (16 kHz mono 16-bit). Prints how alike each
+        // recording is to the first one, and to the enrolled voice when there is one.
+        "voice" => voice_test(&std::env::args().skip(2).collect::<Vec<_>>()),
+        // Learn the owner's voice from recordings instead of the microphone:
+        // kissdive enroll a.wav b.wav ... (16 kHz mono 16-bit).
+        "enroll" => {
+            let utterances = std::env::args().skip(2).map(|p| read_wav(&p)).collect::<Result<Vec<_>>>()?;
+            speaker::Speaker::load(&|_, _| {})?.enroll(&utterances)?;
+            println!("enrolled from {} recording(s); only this voice is listened to now", utterances.len());
+            Ok(())
+        }
         "" => daemon::run(),
         _ => {
-            eprintln!("usage: kissdive [mcp | stt <file.wav> | say <text> | tell <text> | speak <text> | echotest <text>]");
+            eprintln!("usage: kissdive [mcp | stt <file.wav> | say <text> | tell <text> | speak <text> | echotest <text> | voice <a.wav> <b.wav>... | enroll <a.wav>...]");
             Ok(())
         }
     }
+}
+
+/// The samples of a 16 kHz mono 16-bit WAV file.
+fn read_wav(path: &str) -> Result<Vec<f32>> {
+    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("reading {path}: {e}"))?;
+    Ok(bytes
+        .get(44..)
+        .unwrap_or_default()
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        .collect())
+}
+
+fn voice_test(paths: &[String]) -> Result<()> {
+    let Some(first) = paths.first() else {
+        anyhow::bail!("usage: kissdive voice <a.wav> <b.wav>...");
+    };
+    speaker::init();
+    let model = speaker::Speaker::load(&|_, _| {})?;
+    let reference = model.embed(&read_wav(first)?)?;
+    for path in paths {
+        let samples = read_wav(path)?;
+        let seconds = samples.len() as f32 / audio::WHISPER_RATE as f32;
+        match model.embed(&samples) {
+            Ok(embedding) => println!(
+                "{:5.2} to the first   {:>18}   {seconds:4.1} s  {path}",
+                speaker::similarity(&reference, &embedding),
+                format!("{:?}", model.check(&samples)),
+            ),
+            Err(e) => println!("   -  {e:#}   {seconds:4.1} s  {path}"),
+        }
+    }
+    Ok(())
 }
 
 fn echo_test(text: &str) -> Result<()> {

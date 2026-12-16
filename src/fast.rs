@@ -16,7 +16,8 @@ pub enum Action {
     Type(String),
 }
 
-/// Spoken phrase (spaces removed, endings stripped) -> key combination.
+/// Spoken phrase (spaces removed, endings stripped) -> key combination, as pressed on Windows.
+/// On a Mac `native_keys` turns it into the Mac's own combination just before it is pressed.
 const KEYS: &[(&[&str], &str, u32)] = &[
     (&["엔터", "엔터키", "입력", "확인"], "enter", 1),
     (&["탭", "탭키"], "tab", 1),
@@ -56,7 +57,8 @@ const KEYS: &[(&[&str], &str, u32)] = &[
     (&["이전곡", "이전노래"], "prevtrack", 1),
 ];
 
-/// Spoken app name -> what to hand to the Run box.
+/// Spoken app name -> what to hand to the Run box on Windows. On a Mac `native_target` turns it
+/// into the name of the app that does the same job.
 const APPS: &[(&[&str], &str)] = &[
     (&["계산기"], "calc"),
     (&["메모장"], "notepad"),
@@ -71,6 +73,90 @@ const APPS: &[(&[&str], &str)] = &[
     (&["구글"], "https://www.google.com"),
     (&["네이버"], "https://www.naver.com"),
 ];
+
+/// Names people only use on a Mac.
+#[cfg(target_os = "macos")]
+const MORE_APPS: &[(&[&str], &str)] = &[
+    (&["사파리"], "Safari"),
+    (&["파인더"], "Finder"),
+    (&["텍스트편집기"], "TextEdit"),
+    (&["미리보기"], "Preview"),
+    (&["시스템설정", "환경설정", "맥설정"], "System Settings"),
+    (&["활동상태보기"], "Activity Monitor"),
+    (&["메모", "메모앱"], "Notes"),
+    (&["카카오톡", "카톡"], "KakaoTalk"),
+];
+#[cfg(not(target_os = "macos"))]
+const MORE_APPS: &[(&[&str], &str)] = &[];
+
+/// Windows combination -> the Mac's, and how many times to press it there.
+#[cfg(target_os = "macos")]
+const MAC_KEYS: &[(&str, &str, u32)] = &[
+    ("ctrl+c", "cmd+c", 1),
+    ("ctrl+v", "cmd+v", 1),
+    ("ctrl+x", "cmd+x", 1),
+    ("ctrl+z", "cmd+z", 1),
+    ("ctrl+y", "cmd+shift+z", 1),
+    ("ctrl+a", "cmd+a", 1),
+    ("ctrl+s", "cmd+s", 1),
+    ("ctrl+t", "cmd+t", 1),
+    ("ctrl+w", "cmd+w", 1),
+    // Closes the window, as Alt+F4 does for most Windows apps; the app itself stays open.
+    ("alt+f4", "cmd+w", 1),
+    ("win+up", "ctrl+cmd+f", 1),
+    // Windows needs two presses to get from maximized to minimized; a second one here would
+    // minimize the next window as well.
+    ("win+down", "cmd+m", 1),
+    ("win+d", "f11", 1),
+    ("alt+tab", "cmd+tab", 1),
+    ("f5", "cmd+r", 1),
+    ("alt+left", "cmd+[", 1),
+    ("alt+right", "cmd+]", 1),
+    ("ctrl+home", "cmd+up", 1),
+    ("ctrl+end", "cmd+down", 1),
+    ("win+shift+s", "cmd+shift+5", 1),
+    // Spotlight is where a Mac starts things from.
+    ("win", "cmd+space", 1),
+];
+
+/// Windows Run box name -> Mac app name.
+#[cfg(target_os = "macos")]
+const MAC_APPS: &[(&str, &str)] = &[
+    ("calc", "Calculator"),
+    ("notepad", "TextEdit"),
+    ("chrome", "Google Chrome"),
+    ("msedge", "Microsoft Edge"),
+    ("explorer", "Finder"),
+    ("mspaint", "Preview"),
+    ("ms-settings:", "System Settings"),
+    ("taskmgr", "Activity Monitor"),
+    ("wt", "Terminal"),
+];
+
+/// The combination to press on this computer for a rule's combination, and how many times.
+#[cfg(target_os = "macos")]
+fn native_keys(combo: &'static str, times: u32) -> (&'static str, u32) {
+    MAC_KEYS
+        .iter()
+        .find(|(windows, _, _)| *windows == combo)
+        .map_or((combo, times), |(_, mac, mac_times)| (*mac, *mac_times))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native_keys(combo: &'static str, times: u32) -> (&'static str, u32) {
+    (combo, times)
+}
+
+/// What to launch on this computer for a rule's target.
+#[cfg(target_os = "macos")]
+fn native_target(target: &'static str) -> &'static str {
+    MAC_APPS.iter().find(|(windows, _)| *windows == target).map_or(target, |(_, mac)| *mac)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native_target(target: &'static str) -> &'static str {
+    target
+}
 
 const FILLERS: &[&str] = &["음", "어", "아", "자", "그리고", "이제", "그럼", "그다음", "다음", "여기서", "지금"];
 /// Polite and trailing bits that do not change the command. Longest first.
@@ -168,7 +254,7 @@ pub fn match_command(text: &str) -> Option<Action> {
                 continue;
             };
             for name in without_endings(name) {
-                for (names, target) in APPS {
+                for (names, target) in APPS.iter().chain(MORE_APPS) {
                     if names.contains(&name) {
                         return Some(Action::Launch(target));
                     }
@@ -183,12 +269,14 @@ pub fn match_command(text: &str) -> Option<Action> {
 pub fn run(action: &Action) -> Result<String> {
     match action {
         Action::Key { combo, times } => {
-            for _ in 0..*times {
+            let (combo, times) = native_keys(combo, *times);
+            for _ in 0..times {
                 input::press_key(combo)?;
             }
             Ok(format!("⚡ {combo}"))
         }
         Action::Launch(target) => {
+            let target = native_target(target);
             win::launch_app(target)?;
             Ok(format!("⚡ {target} 열었습니다"))
         }
@@ -233,6 +321,22 @@ mod tests {
         assert_eq!(match_command("메모장을 실행해 줘"), Some(Action::Launch("notepad")));
         assert_eq!(match_command("파일 탐색기 켜줘"), Some(Action::Launch("explorer")));
         assert_eq!(match_command("유튜브 틀어줘"), Some(Action::Launch("https://www.youtube.com")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rules_are_carried_out_the_mac_way() {
+        assert_eq!(native_keys("ctrl+c", 1), ("cmd+c", 1));
+        assert_eq!(native_keys("win+down", 2), ("cmd+m", 1));
+        assert_eq!(native_keys("enter", 1), ("enter", 1));
+        assert_eq!(native_keys("volumeup", 3), ("volumeup", 3));
+        assert_eq!(native_target("calc"), "Calculator");
+        assert_eq!(native_target("https://www.naver.com"), "https://www.naver.com");
+        assert_eq!(match_command("사파리 열어줘"), Some(Action::Launch("Safari")));
+        // Every Mac combination must be one the keyboard code understands.
+        for (_, mac, _) in MAC_KEYS {
+            assert!(crate::input::parse_combo(mac).is_ok(), "{mac}");
+        }
     }
 
     #[test]

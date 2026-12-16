@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>KissDive</string>
+    <key>CFBundleDisplayName</key>
+    <string>KissDive</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.riuzzang.kissdive</string>
+    <key>CFBundleExecutable</key>
+    <string>KissDive</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__VERSION__</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.2</string>
+    <!-- No Dock icon: KissDive lives in its bar and the menu bar icon. -->
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>KissDive는 음성 명령을 듣기 위해 마이크를 사용합니다. 음성은 이 Mac 안에서만 인식됩니다.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>KissDive는 Mac에서 나는 소리를 마이크 소리에서 지워, 영상이나 자기 목소리를 명령으로 듣지 않게 합니다.</string>
+</dict>
+</plist>

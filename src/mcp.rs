@@ -8,6 +8,19 @@ use crate::{input, screen, win};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
+#[cfg(not(target_os = "macos"))]
+const KEYS_HELP: &str =
+    "Press a key or combination, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"win\", \"ctrl+shift+esc\".";
+#[cfg(target_os = "macos")]
+const KEYS_HELP: &str =
+    "Press a key or combination, e.g. \"enter\", \"cmd+s\", \"cmd+w\", \"cmd+space\", \"cmd+shift+z\", \"option+left\".";
+
+#[cfg(not(target_os = "macos"))]
+const LAUNCH_HELP: &str =
+    "Open an app by name (\"notepad\", \"chrome\", \"calc\"), a file path or a URL. The app gets no arguments.";
+#[cfg(target_os = "macos")]
+const LAUNCH_HELP: &str = "Open an app by its English name (\"Calculator\", \"Safari\", \"Google Chrome\"), a file path or a URL. The app gets no arguments.";
+
 pub fn serve() -> Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
@@ -117,7 +130,7 @@ fn tools() -> Value {
         ),
         tool(
             "press_key",
-            "Press a key or combination, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"win\", \"ctrl+shift+esc\".",
+            KEYS_HELP,
             json!({"keys": string}),
             &["keys"],
         ),
@@ -155,7 +168,7 @@ fn tools() -> Value {
         ),
         tool(
             "launch_app",
-            "Open an app by name (\"notepad\", \"chrome\", \"calc\"), a file path or a URL. The app gets no arguments.",
+            LAUNCH_HELP,
             json!({"target": string}),
             &["target"],
         ),

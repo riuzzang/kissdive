@@ -1,5 +1,5 @@
 //! The running program has no console window, so what it does is written to a file:
-//! %LOCALAPPDATA%\kissdive\kissdive.log
+//! `kissdive.log` in the data folder (see `platform::data_dir`).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -9,8 +9,7 @@ use std::time::Instant;
 const MAX_BYTES: u64 = 1_000_000;
 
 pub fn path() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    PathBuf::from(base).join("kissdive").join("kissdive.log")
+    crate::platform::data_dir().join("kissdive.log")
 }
 
 /// Write one line, stamped with the seconds since the program started.

@@ -1,6 +1,5 @@
 //! The icon in the notification area and the menu it shares with the bar's right click.
 
-use std::sync::atomic::Ordering;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
@@ -17,20 +16,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
 };
 
-use crate::ui::rgb;
+use super::bar::rgb;
+use crate::ui::Choice;
 
 /// Sent to the bar's window when the tray icon is clicked.
 pub const WM_TRAY: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1;
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Choice {
-    ToggleListening,
-    ToggleBar,
-    ToggleVoice,
-    OpenLog,
-    Quit,
-}
 
 /// A yellow ring on a dark disc, the same mark as the ring round the pointer.
 unsafe fn make_icon() -> HICON {
@@ -107,24 +98,16 @@ pub unsafe fn remove(hwnd: HWND) {
 }
 
 /// Pop the menu up at the mouse and return what was picked.
-pub unsafe fn menu(hwnd: HWND, listening: bool, bar_shown: bool) -> Option<Choice> {
+pub unsafe fn menu(hwnd: HWND, bar_shown: bool) -> Option<Choice> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        let voice_on = crate::tts::VOICE_ON.load(Ordering::Relaxed);
-        let items = [
-            (1, if listening { "듣기 멈춤" } else { "듣기 시작" }),
-            (0, ""),
-            (2, if bar_shown { "막대 숨기기" } else { "막대 보이기" }),
-            (3, if voice_on { "음성 답변 끄기" } else { "음성 답변 켜기" }),
-            (4, "기록 파일 열기"),
-            (0, ""),
-            (9, "KissDive 종료"),
-        ];
-        for (id, label) in items {
-            if id == 0 {
+        let items = crate::ui::menu_items(bar_shown);
+        // Item ids start at 1; TrackPopupMenu returns 0 when nothing was picked.
+        for (index, (choice, label)) in items.iter().enumerate() {
+            if choice.is_none() {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             } else {
-                let _ = AppendMenuW(menu, MF_STRING, id, &HSTRING::from(label));
+                let _ = AppendMenuW(menu, MF_STRING, index + 1, &HSTRING::from(*label));
             }
         }
         let mut at = POINT::default();
@@ -133,13 +116,7 @@ pub unsafe fn menu(hwnd: HWND, listening: bool, bar_shown: bool) -> Option<Choic
         let _ = SetForegroundWindow(hwnd);
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, None, hwnd, None);
         let _ = DestroyMenu(menu);
-        match picked.0 {
-            1 => Some(Choice::ToggleListening),
-            2 => Some(Choice::ToggleBar),
-            3 => Some(Choice::ToggleVoice),
-            4 => Some(Choice::OpenLog),
-            9 => Some(Choice::Quit),
-            _ => None,
-        }
+        let index = usize::try_from(picked.0).ok()?.checked_sub(1)?;
+        items.get(index).and_then(|(choice, _)| *choice)
     }
 }
