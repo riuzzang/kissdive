@@ -49,6 +49,11 @@ pub fn primary_scale() -> Scale {
     Scale::for_screen(w.max(1) as u32, h.max(1) as u32)
 }
 
+/// Windows captures the screen in the same pixels the mouse moves in, so nothing to convert.
+pub fn capture_scale(width: u32, height: u32) -> Scale {
+    Scale::for_screen(width, height)
+}
+
 fn automation() -> Result<UIAutomation> {
     UIAutomation::new().map_err(|e| anyhow!("ui automation: {e}"))
 }

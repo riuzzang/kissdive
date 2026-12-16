@@ -9,12 +9,23 @@ use std::thread;
 
 use crate::audio::{Gate, Heard, Recorder};
 use crate::claude::{Killer, Session};
+use crate::speaker::{self, Speaker};
 use crate::stt::Stt;
 use crate::ui::{self, State};
 
 enum Job {
     Audio(Vec<f32>),
     Text(String),
+    /// The owner's speech, to learn their voice from.
+    Enroll(Vec<Vec<f32>>),
+}
+
+/// Speech being collected to learn the owner's voice from.
+struct Enrollment {
+    utterances: Vec<Vec<f32>>,
+    seconds: f32,
+    /// The microphone was switched on for this, so it is switched off again afterwards.
+    started_recorder: bool,
 }
 
 /// Where `kissdive tell` leaves a command for the running bar.
@@ -28,6 +39,10 @@ enum Event {
     Utterance(Vec<f32>),
     /// A command that arrived as text from `kissdive tell`.
     Typed(String),
+    /// "Enrol my voice" was picked from the menu.
+    Enroll,
+    /// "Only listen to my voice" was switched from the menu.
+    OwnerOnly,
     /// A command finished; the text is what to show.
     Done(String),
     /// What was said so far is not a whole sentence; keep listening for the rest.
@@ -40,6 +55,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     crate::tts::init_setting();
+    speaker::init();
     // True while the answer is being read aloud; a click then only cuts the speech short.
     let speaking = Arc::new(AtomicBool::new(false));
     let stop_speech = Arc::new(AtomicBool::new(false));
@@ -59,6 +75,7 @@ pub fn run() -> Result<()> {
         thread::spawn(move || {
             let mut voice: Option<crate::tts::Voice> = None;
             let mut stt: Option<Stt> = None;
+            let mut voice_model: Option<Speaker> = None;
             let mut session: Option<Session> = None;
             // What the fast path did since Claude was last asked; Claude is told with the next command.
             let mut notes: Vec<String> = Vec::new();
@@ -86,7 +103,25 @@ pub fn run() -> Result<()> {
                     },
                 };
                 let job = match job {
+                    Job::Enroll(utterances) => {
+                        let _ = tx.send(match learn_voice(&mut voice_model, &utterances) {
+                            Ok(()) => Event::Done("목소리를 등록했습니다. 이제 내 목소리만 듣습니다".to_string()),
+                            Err(e) => Event::Failed(format!("{e:#}")),
+                        });
+                        continue;
+                    }
                     Job::Audio(samples) => {
+                        if is_another_voice(&mut voice_model, &samples) {
+                            // Like noise: keep waiting for the rest of a sentence if there is one.
+                            let _ = tx.send(match pending.take() {
+                                Some((before, _)) => {
+                                    pending = Some((before.clone(), Instant::now() + WAIT_FOR_REST));
+                                    Event::Pending(before)
+                                }
+                                None => Event::Done("다른 목소리라 넘겼습니다".to_string()),
+                            });
+                            continue;
+                        }
                         let text = match hear(&mut stt, &samples) {
                             Ok(text) => text,
                             Err(e) => {
@@ -160,6 +195,7 @@ pub fn run() -> Result<()> {
         thread::spawn(move || {
             let mut recorder: Option<Recorder> = None;
             let mut cancelled = false;
+            let mut enrolling: Option<Enrollment> = None;
             for event in rx {
                 match event {
                     Event::Click if speaking.load(Ordering::Relaxed) => {
@@ -169,6 +205,12 @@ pub fn run() -> Result<()> {
                         crate::overlay::clear();
                         cancelled = true;
                         killer.kill();
+                    }
+                    Event::Click if enrolling.is_some() => {
+                        if enrolling.take().is_some_and(|e| e.started_recorder) {
+                            recorder = None;
+                        }
+                        ui::set_state(listening_or_idle(&recorder), "목소리 등록을 그만뒀습니다");
                     }
                     Event::Click if recorder.is_some() => {
                         crate::overlay::clear();
@@ -199,6 +241,61 @@ pub fn run() -> Result<()> {
                     Event::Pending(text) => {
                         busy.store(false, Ordering::Relaxed);
                         ui::set_state(listening_or_idle(&recorder), &format!("{text} …"));
+                    }
+                    Event::Enroll if busy.load(Ordering::Relaxed) || enrolling.is_some() => {}
+                    Event::Enroll => {
+                        let started_recorder = recorder.is_none();
+                        if started_recorder {
+                            match start_recorder(&tx, &busy, &speaking) {
+                                Ok(r) => recorder = Some(r),
+                                Err(e) => {
+                                    crate::log::line(format!("kissdive: {e:#}"));
+                                    ui::set_state(State::Error, &format!("{e:#}"));
+                                    continue;
+                                }
+                            }
+                        }
+                        enrolling = Some(Enrollment { utterances: Vec::new(), seconds: 0.0, started_recorder });
+                        crate::log::line("kissdive: enrolling the owner's voice".to_string());
+                        ui::set_state(State::Listening, &enroll_caption(0.0));
+                    }
+                    Event::OwnerOnly if !speaker::enrolled() => {
+                        // There is no voice to tell apart yet; learn it first.
+                        let _ = tx.send(Event::Enroll);
+                    }
+                    Event::OwnerOnly => {
+                        let on = !speaker::owner_only();
+                        match speaker::set_owner_only(on) {
+                            Ok(()) => {
+                                crate::log::line(format!("kissdive: owner's voice only: {on}"));
+                                let caption = if on { "이제 내 목소리만 듣습니다" } else { "이제 모든 목소리를 듣습니다" };
+                                ui::set_state(listening_or_idle(&recorder), caption);
+                            }
+                            Err(e) => {
+                                crate::log::line(format!("kissdive: {e:#}"));
+                                ui::set_state(State::Error, &format!("{e:#}"));
+                            }
+                        }
+                    }
+                    Event::Utterance(samples) if enrolling.is_some() => {
+                        hearing.store(false, Ordering::Relaxed);
+                        let Some(mut enrollment) = enrolling.take() else {
+                            continue;
+                        };
+                        enrollment.seconds += samples.len() as f32 / crate::audio::WHISPER_RATE as f32;
+                        enrollment.utterances.push(samples);
+                        if enrollment.seconds < speaker::ENROLL_SECONDS {
+                            ui::set_state(State::Listening, &enroll_caption(enrollment.seconds));
+                            enrolling = Some(enrollment);
+                            continue;
+                        }
+                        if enrollment.started_recorder {
+                            recorder = None;
+                        }
+                        busy.store(true, Ordering::Relaxed);
+                        cancelled = false;
+                        ui::set_state(State::Working, "목소리를 익히는 중…");
+                        let _ = job_tx.send(Job::Enroll(enrollment.utterances));
                     }
                     Event::Utterance(samples) => {
                         hearing.store(false, Ordering::Relaxed);
@@ -280,6 +377,17 @@ pub fn run() -> Result<()> {
     }
 
     crate::log::line(format!("kissdive: 시작했습니다. 막대나 트레이 아이콘을 클릭하면 듣기 시작합니다."));
+    {
+        let tx = tx.clone();
+        ui::on_choice(move |choice| {
+            let _ = match choice {
+                ui::Choice::EnrollVoice => tx.send(Event::Enroll),
+                ui::Choice::ToggleOwnerOnly => tx.send(Event::OwnerOnly),
+                // The platform's menu carries the others out itself.
+                _ => Ok(()),
+            };
+        });
+    }
     ui::run(move || {
         let _ = tx.send(Event::Click);
     })
@@ -294,6 +402,51 @@ const WAIT_FOR_REST: Duration = Duration::from_millis(2500);
 fn unfinished(text: &str) -> bool {
     let text = text.trim();
     !text.ends_with(['.', '?', '!', '。', '？', '！']) && crate::fast::match_command(text).is_none()
+}
+
+/// The words on the bar while the owner's voice is being collected.
+fn enroll_caption(seconds: f32) -> String {
+    let goal = speaker::ENROLL_SECONDS;
+    if seconds <= 0.0 {
+        format!("목소리 등록: 평소 말투로 아무 말이나 {goal:.0}초쯤 해 주세요")
+    } else {
+        format!("목소리 등록 중 {:.0} / {goal:.0}초 · 계속 말해 주세요", seconds.min(goal))
+    }
+}
+
+/// Load the voice model on first use, showing the download on the bar.
+fn voice_model(model: &mut Option<Speaker>) -> Result<&Speaker> {
+    if model.is_none() {
+        *model = Some(Speaker::load(&|done, total| {
+            ui::set_state(State::Loading, &speaker::download_caption(done, total));
+        })?);
+    }
+    model.as_ref().ok_or_else(|| anyhow::anyhow!("the voice model is not loaded"))
+}
+
+fn learn_voice(model: &mut Option<Speaker>, utterances: &[Vec<f32>]) -> Result<()> {
+    voice_model(model)?.enroll(utterances)?;
+    crate::log::line(format!("kissdive: enrolled the owner's voice from {} utterances", utterances.len()));
+    Ok(())
+}
+
+/// True when only the owner is listened to and this is someone else. When the voice cannot be
+/// checked (the model would not load), the utterance is let through rather than lost.
+fn is_another_voice(model: &mut Option<Speaker>, samples: &[f32]) -> bool {
+    if !speaker::owner_only() {
+        return false;
+    }
+    match voice_model(model) {
+        Ok(model) => {
+            let verdict = model.check(samples);
+            crate::log::line(format!("kissdive: voice {verdict:?}"));
+            verdict.is_other()
+        }
+        Err(e) => {
+            crate::log::line(format!("kissdive: voice not checked: {e:#}"));
+            false
+        }
+    }
 }
 
 /// What a finished command leaves behind.
@@ -344,7 +497,7 @@ fn run_command(
             text.clone()
         }
         // Spoken pieces are turned into text before they get here.
-        Job::Audio(_) => String::new(),
+        Job::Audio(_) | Job::Enroll(_) => String::new(),
     };
     if text.is_empty() {
         return Ok(Outcome { shown: String::new(), answer: None });
@@ -404,8 +557,7 @@ fn hear(stt: &mut Option<Stt>, samples: &[f32]) -> Result<String> {
 fn keep_recording(samples: &[f32], text: &str) {
     use std::io::Write;
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    let dir = std::path::Path::new(&base).join("kissdive").join("heard");
+    let dir = crate::platform::data_dir().join("heard");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }

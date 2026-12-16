@@ -73,9 +73,9 @@ pub fn parse_combo(combo: &str) -> Result<(Vec<Key>, Key)> {
         .iter()
         .map(|m| match *m {
             "ctrl" | "control" => Ok(Key::Control),
-            "alt" => Ok(Key::Alt),
+            "alt" | "option" | "opt" => Ok(Key::Alt),
             "shift" => Ok(Key::Shift),
-            "win" | "meta" | "super" | "cmd" => Ok(Key::Meta),
+            "win" | "meta" | "super" | "cmd" | "command" => Ok(Key::Meta),
             other => Err(anyhow!("unknown modifier: {other}")),
         })
         .collect::<Result<Vec<_>>>()?;
@@ -98,7 +98,7 @@ fn parse_key(name: &str) -> Result<Key> {
         "end" => Key::End,
         "pageup" | "pgup" => Key::PageUp,
         "pagedown" | "pgdn" => Key::PageDown,
-        "win" | "meta" => Key::Meta,
+        "win" | "meta" | "cmd" | "command" => Key::Meta,
         "ctrl" | "control" => Key::Control,
         "alt" => Key::Alt,
         "shift" => Key::Shift,

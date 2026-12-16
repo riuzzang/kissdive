@@ -3,15 +3,35 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Lines, Write};
-use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// On Windows, keeps a console window from flashing up when `claude` starts.
+#[cfg(windows)]
+fn hidden(command: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW)
+}
+
+#[cfg(not(windows))]
+fn hidden(command: &mut Command) -> &mut Command {
+    command
+}
+
+/// The `claude` program, looked for where the user's terminal would find it.
+fn claude() -> Command {
+    let mut command = Command::new("claude");
+    if let Some(path) = crate::platform::search_path() {
+        command.env("PATH", path);
+    }
+    command
+}
+
 const DEFAULT_MODEL: &str = "claude-haiku-5-5";
 
 const SYSTEM_PROMPT: &str = "\
-You are KissDive: a voice assistant that operates the user's Windows PC for them and talks with them \
+You are KissDive: a voice assistant that operates the user's {COMPUTER} for them and talks with them \
 about it. This is a spoken conversation. Each user message is something the user said aloud, turned \
 into text by speech recognition; your final text of each turn is read aloud to them and also shown on \
 the screen.
@@ -54,14 +74,35 @@ Safety:
 - Do not delete files, send messages or mail, post, buy, pay, install or change system settings \
 unless the user clearly asked for exactly that. If in doubt, ask first.";
 
+#[cfg(not(target_os = "macos"))]
+const COMPUTER: &str = "Windows PC";
+#[cfg(not(target_os = "macos"))]
+const COMPUTER_NOTES: &str = "";
+
+#[cfg(target_os = "macos")]
+const COMPUTER: &str = "Mac";
+#[cfg(target_os = "macos")]
+const COMPUTER_NOTES: &str = "\n\n\
+This Mac:
+- Shortcuts use cmd where Windows uses ctrl: cmd+c, cmd+v, cmd+t, cmd+w (close window or tab), cmd+q \
+(quit the app), cmd+tab, cmd+space (Spotlight). Write them as 'cmd+c', 'cmd+shift+z', 'option+left'.
+- launch_app takes the app's English name as in the Applications folder ('Calculator', 'Safari', \
+'Google Chrome', 'System Settings', 'Finder', 'TextEdit', 'Notes'), a file path or a URL.
+- An app's menus are in the menu bar at the top of the screen; ui_tree lists them after the window's \
+own elements as MenuBarItem. Click one to open it, then call ui_tree again to see its items.
+- Closing a window does not quit the app. An app can be in front with no window open.";
+
+/// The instructions Claude gets, worded for the computer this was built for.
+fn system_prompt() -> String {
+    format!("{}{COMPUTER_NOTES}", SYSTEM_PROMPT.replace("{COMPUTER}", COMPUTER))
+}
+
 /// True when the `claude` command can be started.
 pub fn installed() -> bool {
-    Command::new("claude")
-        .arg("--version")
+    hidden(claude().arg("--version"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .is_ok_and(|status| status.success())
 }
@@ -96,7 +137,8 @@ impl Session {
         .context("writing mcp config")?;
         let model = std::env::var("KISSDIVE_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
 
-        let mut child = Command::new("claude")
+        let mut command = claude();
+        command
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .args(["--model", &model])
             .arg("--mcp-config")
@@ -107,14 +149,14 @@ impl Session {
             // Our own short prompt in place of Claude Code's coding one, and none of the user's
             // settings, CLAUDE.md, plugins or skills: measured at roughly a third less time per
             // command (about 8.7k -> 3k tokens sent before the first word).
-            .args(["--system-prompt", SYSTEM_PROMPT])
+            .args(["--system-prompt", &system_prompt()])
             .args(["--setting-sources", ""])
             .args(["--disable-slash-commands", "--no-chrome", "--no-session-persistence"])
             .current_dir(&dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
+            .stderr(Stdio::null());
+        let mut child = hidden(&mut command)
             .spawn()
             .context("starting claude (is Claude Code installed and on PATH?)")?;
         let stdin = child.stdin.take().context("claude stdin")?;

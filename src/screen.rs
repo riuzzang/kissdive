@@ -20,10 +20,11 @@ pub fn capture_primary() -> Result<Shot> {
         .or_else(|| monitors.first())
         .context("no monitor found")?;
     let rgba = monitor.capture_image().context("capturing screen")?;
-    let scale = Scale::for_screen(rgba.width(), rgba.height());
+    // The picture can have more pixels than the screen has mouse positions (a Retina display).
+    let scale = crate::win::capture_scale(rgba.width(), rgba.height());
 
     let mut img = DynamicImage::ImageRgba8(rgba);
-    if (scale.image_w, scale.image_h) != (scale.screen_w, scale.screen_h) {
+    if (scale.image_w, scale.image_h) != (img.width(), img.height()) {
         img = img.resize_exact(scale.image_w, scale.image_h, FilterType::Triangle);
     }
     let mut jpeg = Vec::new();

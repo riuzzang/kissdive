@@ -1,7 +1,7 @@
 //! Speech to text with a local Whisper model.
 
-use anyhow::{anyhow, bail, Result};
-use std::path::{Path, PathBuf};
+use anyhow::{anyhow, Result};
+use std::path::PathBuf;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 /// Best first. The full large-v3 hears short Korean phrases better than the turbo one.
@@ -22,8 +22,7 @@ pub fn model_path() -> PathBuf {
     if let Ok(p) = std::env::var("KISSDIVE_MODEL_PATH") {
         return PathBuf::from(p);
     }
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    let dir = Path::new(&base).join("kissdive").join("models");
+    let dir = crate::platform::data_dir().join("models");
     MODEL_FILES
         .iter()
         .map(|f| dir.join(f))
@@ -37,51 +36,8 @@ const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/ma
 /// Make sure a speech model is on the PC, downloading it (about 1.1 GB) on first use.
 /// `progress` is called with bytes received and bytes expected.
 pub fn ensure_model(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
-    use std::io::{Read, Write};
-    // Only one download at a time; a second caller waits here and then finds the file.
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-
     let path = model_path();
-    if path.exists() {
-        return Ok(path);
-    }
-    let dir = path.parent().ok_or_else(|| anyhow!("model path has no folder"))?;
-    std::fs::create_dir_all(dir).map_err(|e| anyhow!("creating {}: {e}", dir.display()))?;
-
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .ip_family(ureq::config::IpFamily::Ipv4Only)
-        .timeout_connect(Some(std::time::Duration::from_secs(20)))
-        .build()
-        .into();
-    let response = agent.get(MODEL_URL).call().map_err(|e| anyhow!("downloading the speech model: {e}"))?;
-    let total = response.body().content_length().unwrap_or(0);
-    let mut reader = response.into_body().into_with_config().limit(u64::MAX).reader();
-
-    // Written under another name first, so a download that was cut off is never taken for a model.
-    let part = path.with_extension("part");
-    let mut file = std::fs::File::create(&part).map_err(|e| anyhow!("creating {}: {e}", part.display()))?;
-    let mut buffer = vec![0u8; 1 << 18];
-    let (mut done, mut reported) = (0u64, 0u64);
-    loop {
-        let n = reader.read(&mut buffer).map_err(|e| anyhow!("downloading the speech model: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buffer[..n]).map_err(|e| anyhow!("saving the speech model: {e}"))?;
-        done += n as u64;
-        if done - reported >= 4 << 20 {
-            reported = done;
-            progress(done, total);
-        }
-    }
-    file.flush().map_err(|e| anyhow!("saving the speech model: {e}"))?;
-    drop(file);
-    if total > 0 && done != total {
-        let _ = std::fs::remove_file(&part);
-        bail!("the speech model download stopped early ({done} of {total} bytes)");
-    }
-    std::fs::rename(&part, &path).map_err(|e| anyhow!("saving the speech model: {e}"))?;
+    crate::fetch::download(MODEL_URL, &path, "the speech model", progress)?;
     Ok(path)
 }
 

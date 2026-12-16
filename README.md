@@ -15,6 +15,11 @@ No API key: it uses the Claude Code you already have installed and logged in.
 > **Status: early.** Built in an evening, Windows only, and spoken commands are **Korean only** for
 > now. It works on the author's machine. Expect rough edges.
 
+> **macOS support has only just started.** It builds on an Apple Silicon Mac, and typed commands, reading and
+> operating the screen, drawing on the screen and speech recognition have been checked there. Listening through the
+> microphone and echo cancelling have not been tuned in real use yet. See [Using it on macOS](#using-it-on-macos).
+> What follows describes Windows unless it says otherwise.
+
 ## What it does
 
 - **A bar at the top of the screen.** Click it and talk. Click again to stop.
@@ -135,6 +140,39 @@ libclang, set `LIBCLANG_PATH` to `C:\Program Files\LLVM\bin`.
 
 `tools\package.ps1` builds the release and packs the zip that goes on the Releases page.
 
+## Using it on macOS
+
+You need an Apple Silicon Mac, macOS 14.2 or later, and Claude Code installed and logged in.
+
+```sh
+brew install cmake          # Rust from https://rustup.rs
+git clone https://github.com/riuzzang/kissdive.git
+cd kissdive
+sh tools/package.sh         # dist/KissDive.app and dist/KissDive-…-macos-arm64.zip
+open dist/KissDive.app
+```
+
+On first run macOS asks for three permissions. Switch KissDive on under *System Settings → Privacy & Security*.
+
+| Permission | Used for |
+|---|---|
+| Microphone | hearing spoken commands |
+| Accessibility | reading a window's elements, moving the mouse and keyboard |
+| Screen & System Audio Recording | screenshots, removing the Mac's own sound from the microphone |
+
+What differs from Windows:
+
+- Speech recognition runs on Metal instead of Vulkan. Nothing extra to install.
+- The bar sits just under the menu bar, and a ◉ icon in the menu bar takes the place of the tray icon.
+- Rule commands such as "복사" and "창 닫아" press the Mac's shortcuts (⌘C, ⌘W …), and "계산기", "메모장",
+  "탐색기" open Calculator, TextEdit and Finder. "사파리", "파인더" and "시스템 설정" are understood too.
+- The default voice is the Korean voice that comes with macOS (Yuna).
+- The model, the log and the recent recordings are in `~/Library/Application Support/kissdive`.
+- Without a certificate `tools/package.sh` signs ad hoc, and macOS then asks for the permissions again after
+  every rebuild. If your keychain has a signing certificate, name it in `KISSDIVE_SIGN_IDENTITY`.
+- Run straight from a terminal (`dist/KissDive.app/Contents/MacOS/KissDive say "계산기 열어줘"`), the
+  permissions have to be given to that terminal app, not to KissDive.
+
 ## Speech model
 
 KissDive downloads its model by itself on the first run. To use another one, or to fetch it by hand,
@@ -220,6 +258,21 @@ ElevenLabs) and then read out before the next command is taken, which adds the l
 to every turn. With it off (tray menu, or `KISSDIVE_VOICE=off`) the answer only appears in the panel
 and KissDive is ready for the next command at once.
 
+### Only my voice
+
+Pick **내 목소리 등록** (enrol my voice) from the menu and talk for about 15 seconds, saying anything in your usual
+way. From then on speech that is not the enrolled voice (someone next to you, a voice in a video) is not taken as
+a command. **내 목소리만 듣기 끄기** switches it off, **내 목소리 다시 등록** learns the voice again.
+
+- The first enrolment downloads a voice model once (about 25 MB). The comparing all happens on this computer.
+- The enrolled voice is kept as a list of numbers in `voice.json` in the data folder. No recording is kept.
+- Speech shorter than half a second cannot be told apart and is let through.
+- If your own speech keeps being dropped, lower `KISSDIVE_VOICE_MATCH` (default `0.35`); if other people get
+  through, raise it. The log has a score for every utterance, like `voice Owner(0.53)`.
+- Commands typed with `kissdive tell` are not checked.
+- `kissdive enroll a.wav b.wav` enrols from recordings, and `kissdive voice a.wav b.wav` shows how alike
+  recordings are (16 kHz mono 16-bit WAV).
+
 ### Echo cancelling
 
 KissDive records what the PC is playing (WASAPI loopback) and removes it from the microphone signal
@@ -261,7 +314,7 @@ kissdive gives a language model your mouse and keyboard. That is the point, and 
 - Confirmation before risky actions, a global stop hotkey, an action log
 - Fewer round trips: screen context sent with the command, several actions per tool call
 - Smarter end-of-speech detection
-- Recognising only the owner's voice, a wake word
+- A wake word
 - More languages, a config file
 
 ## Layout

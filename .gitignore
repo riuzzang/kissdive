@@ -8,3 +8,6 @@ mcp.spike.json
 
 # Packaged releases
 /dist
+
+# macOS folder metadata
+.DS_Store
