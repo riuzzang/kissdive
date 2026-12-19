@@ -34,7 +34,7 @@ No API key: it uses the Claude Code you already have installed and logged in.
 - **It knows its own voice from yours.** The PC's own sound (a video, music, KissDive talking) is
   cancelled out of the microphone, so it does not take a YouTube video for a command, and you can
   talk over it to interrupt.
-- **You can always see the pointer.** A ring follows the mouse so you can watch what it is doing.
+- **You can always see the pointer.** A kiss mark follows the mouse so you can watch what it is doing.
 - **Click the bar while it works to stop it.**
 
 ## How it works
@@ -204,7 +204,7 @@ A bar appears at the top centre of the screen.
 | Click while it is listening | Stops listening. |
 | Click while it is working | Stops the running command. |
 | Click, or start talking, while it is speaking | Cuts the speech short. |
-| Right-click the bar or the tray icon | Menu: listen, hide the bar, voice on/off, open the log, quit. |
+| Right-click the bar or the tray icon | Menu: listen, hide the bar, answers on/off, voice on/off, open the log, quit. |
 | Click the tray icon | Same as clicking the bar. |
 
 The first command is slow (the model loads and Claude Code starts). After that the session stays up.
@@ -242,6 +242,7 @@ your Windows settings. The file is either the key alone on one line, or a `.env`
 |---|---|---|
 | `KISSDIVE_MODEL` | Claude model used for commands | `claude-haiku-5-5` |
 | `KISSDIVE_MODEL_PATH` | Full path to a Whisper ggml model | best one found in the models folder |
+| `KISSDIVE_ANSWERS` | `off` to start with answers turned off: it only acts (see below) | on |
 | `KISSDIVE_VOICE` | `off` to start with spoken answers turned off (quicker, see below) | on |
 | `KISSDIVE_AEC` | `off` to stop cancelling the PC's own sound from the microphone | on |
 | `KISSDIVE_MIN_LEVEL_DB` | Speech quieter than this is ignored; lower it if you speak softly and are not heard | `-31` |
@@ -260,6 +261,12 @@ your ElevenLabs credits. If the request fails, the Windows voice speaks instead.
 ElevenLabs) and then read out before the next command is taken, which adds the length of the sentence
 to every turn. With it off (tray menu, or `KISSDIVE_VOICE=off`) the answer only appears in the panel
 and KissDive is ready for the next command at once.
+
+**Turning answers off makes it act without a word.** With "답변 끄기 (행동만)" in the menu, or
+`KISSDIVE_ANSWERS=off`, nothing is said, shown in the answer panel or asked back: KissDive does what
+it is told and the bar shows the command it carried out. When a command is unclear it does the most
+likely thing instead of asking, and a plain question gets no reply, so switch answers back on to ask
+something.
 
 ### Only my voice
 
@@ -332,7 +339,7 @@ kissdive gives a language model your mouse and keyboard. That is the point, and 
 | `src/claude.rs` | The headless Claude Code session and its system prompt |
 | `src/mcp.rs` | The MCP server and tool definitions |
 | `src/win.rs`, `src/input.rs`, `src/screen.rs`, `src/coords.rs` | Windows, UI tree, mouse and keyboard, screenshots, coordinate conversion |
-| `src/ui.rs`, `src/tray.rs`, `src/overlay.rs` | The bar, the tray icon and menu, the pointer ring, and drawing on the screen |
+| `src/ui.rs`, `src/tray.rs`, `src/overlay.rs` | The bar, the tray icon and menu, the kiss mark by the pointer, and drawing on the screen |
 | `src/tts.rs`, `src/log.rs` | Spoken answers, the log file |
 
 Tests: `cargo test --release --target-dir C:\skv`

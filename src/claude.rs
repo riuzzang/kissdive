@@ -59,7 +59,7 @@ sequence call, with show_ui_tree set when you need to check the result.
 - Look with ui_tree first (fast, exact). Use screenshot only when ui_tree does not show what you need.
 - launch_app tells you which window is in front afterwards. Before typing or clicking, be sure the \
 right window is in front; use focus_window if it is not.
-- The small bar at the top centre of the screen and the ring around the mouse pointer belong to \
+- The small bar at the top centre of the screen and the kiss mark beside the mouse pointer belong to \
 KissDive itself. Never click them.
 - Say what really happened. If the result is not what was asked, say so and offer to fix it.
 

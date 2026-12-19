@@ -55,6 +55,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     crate::tts::init_setting();
+    ui::init_setting();
     speaker::init();
     // True while the answer is being read aloud; a click then only cuts the speech short.
     let speaking = Arc::new(AtomicBool::new(false));
@@ -449,6 +450,12 @@ fn is_another_voice(model: &mut Option<Speaker>, samples: &[f32]) -> bool {
     }
 }
 
+/// Put before a command while answers are switched off.
+const ACT_ONLY: &str = "(Answers are switched off: the user wants actions only. Do what is asked with the \
+tools and write nothing: no explanation, no report, no question back. If it is unclear, do the most \
+likely thing; if it cannot be done or is only a question, do nothing, though pointing at the screen \
+with draw is still fine. End your turn with the single word ok.)";
+
 /// What a finished command leaves behind.
 struct Outcome {
     /// One line for the bar.
@@ -520,7 +527,7 @@ fn run_command(
     }
     let started = std::time::Instant::now();
     let said = text.clone();
-    let message = if notes.is_empty() {
+    let mut message = if notes.is_empty() {
         text.clone()
     } else {
         format!(
@@ -528,12 +535,25 @@ fn run_command(
             notes.join("; ")
         )
     };
+    // The setting can change between two commands, so Claude is told with each one.
+    static WAS_QUIET: AtomicBool = AtomicBool::new(false);
+    let quiet = !ui::ANSWERS_ON.load(Ordering::Relaxed);
+    if quiet {
+        message = format!("{ACT_ONLY}\n\n{message}");
+    } else if WAS_QUIET.load(Ordering::Relaxed) {
+        message = format!("(Answers are switched on again: answer as usual.)\n\n{message}");
+    }
+    WAS_QUIET.store(quiet, Ordering::Relaxed);
     notes.clear();
     let answer = session.as_mut().unwrap().ask(&message, |tool| {
         crate::log::line(format!("kissdive:   tool {tool}"));
         ui::set_state(State::Working, &format!("{said} → {tool}"));
     })?;
     crate::log::line(format!("kissdive: done in {} ms", started.elapsed().as_millis()));
+    if quiet {
+        // Whatever Claude wrote anyway is dropped: the bar only shows what was asked.
+        return Ok(Outcome { shown: text, answer: None });
+    }
     Ok(Outcome { shown: answer.clone(), answer: Some(answer) })
 }
 

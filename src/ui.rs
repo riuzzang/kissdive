@@ -2,7 +2,7 @@
 //! in `platform::bar`.
 
 use anyhow::Result;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,10 +58,22 @@ pub fn face() -> (String, (u8, u8, u8)) {
     (text, color)
 }
 
+/// Whether Claude answers at all. Off means it only acts: nothing is said, shown in the answer panel
+/// or asked back. Switched from the menu; starts off with KISSDIVE_ANSWERS=off.
+pub static ANSWERS_ON: AtomicBool = AtomicBool::new(true);
+
+pub fn init_setting() {
+    if std::env::var("KISSDIVE_ANSWERS").is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
+        ANSWERS_ON.store(false, Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Choice {
     ToggleListening,
     ToggleBar,
+    /// Switch answers off (act only) or back on.
+    ToggleAnswers,
     ToggleVoice,
     /// Learn the owner's voice (again).
     EnrollVoice,
@@ -75,10 +87,12 @@ pub enum Choice {
 pub fn menu_items(bar_shown: bool) -> Vec<(Option<Choice>, &'static str)> {
     let listening = state() != State::Idle;
     let voice_on = crate::tts::VOICE_ON.load(Ordering::Relaxed);
+    let answers_on = ANSWERS_ON.load(Ordering::Relaxed);
     vec![
         (Some(Choice::ToggleListening), if listening { "듣기 멈춤" } else { "듣기 시작" }),
         (None, ""),
         (Some(Choice::ToggleBar), if bar_shown { "막대 숨기기" } else { "막대 보이기" }),
+        (Some(Choice::ToggleAnswers), if answers_on { "답변 끄기 (행동만)" } else { "답변 켜기" }),
         (Some(Choice::ToggleVoice), if voice_on { "음성 답변 끄기" } else { "음성 답변 켜기" }),
         (None, ""),
         (
@@ -125,6 +139,7 @@ mod tests {
         for choice in [
             Choice::ToggleListening,
             Choice::ToggleBar,
+            Choice::ToggleAnswers,
             Choice::ToggleVoice,
             Choice::EnrollVoice,
             Choice::ToggleOwnerOnly,

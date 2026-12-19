@@ -1,5 +1,5 @@
-//! Windows: the always-on-top start bar at the top centre of the screen, and the ring that follows the
-//! mouse pointer so it is easy to see where kissdive is pointing.
+//! Windows: the always-on-top start bar at the top centre of the screen, and the kiss mark that follows
+//! the mouse pointer so it is easy to see where kissdive is pointing.
 
 use anyhow::{anyhow, Result};
 use std::cell::Cell;
@@ -12,9 +12,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontIndirectW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteObject,
-    DrawTextW, Ellipse, EndPaint, FillRect, GetStockObject, InvalidateRect, SelectObject,
+    DrawTextW, EndPaint, FillRect, InvalidateRect, Polygon, SelectObject,
     SetBkMode, SetTextColor, SetWindowRgn, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, HGDIOBJ, LOGFONTW, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    DT_VCENTER, LOGFONTW, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
@@ -37,7 +37,8 @@ static ON_CLICK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 /// The transparent colour of the ring window.
 const KEY: COLORREF = COLORREF(0x00FF_00FF);
 const RING_TIMER: usize = 1;
-const RING_SIZE: i32 = 88;
+/// The side of the square the kiss mark is drawn in.
+const RING_SIZE: i32 = 58;
 
 /// The pointer has to travel this far with the button held before a click turns into a drag.
 const DRAG_START: i32 = 4;
@@ -168,7 +169,7 @@ pub fn run(on_click: impl Fn() + Send + Sync + 'static) -> Result<()> {
             None,
         )
         .map_err(|e| anyhow!("creating pointer ring: {e}"))?;
-        let _ = SetLayeredWindowAttributes(ring, KEY, 215, LWA_COLORKEY | LWA_ALPHA);
+        let _ = SetLayeredWindowAttributes(ring, KEY, 235, LWA_COLORKEY | LWA_ALPHA);
         RING.store(ring.0 as isize, Ordering::Relaxed);
         overlay::create(instance.into())?;
         tray::add(bar);
@@ -274,12 +275,13 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 crate::overlay::tick();
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok() {
-                    let half = px(RING_SIZE) / 2;
+                    // Beside the tip, not over it: what is being clicked stays in view.
+                    let size = px(RING_SIZE) as f32;
                     let _ = SetWindowPos(
                         self::hwnd(&RING),
                         Some(HWND_TOPMOST),
-                        p.x - half,
-                        p.y - half,
+                        p.x + (size * crate::kiss::OFFSET.0) as i32,
+                        p.y + (size * crate::kiss::OFFSET.1) as i32,
                         0,
                         0,
                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -307,6 +309,9 @@ unsafe fn show_menu(hwnd: HWND) {
             }
             Some(Choice::ToggleBar) => {
                 let _ = ShowWindow(hwnd, if shown { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+            Some(Choice::ToggleAnswers) => {
+                crate::ui::ANSWERS_ON.fetch_xor(true, Ordering::Relaxed);
             }
             Some(Choice::ToggleVoice) => {
                 crate::tts::VOICE_ON.fetch_xor(true, Ordering::Relaxed);
@@ -372,17 +377,21 @@ unsafe extern "system" fn ring_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         FillRect(hdc, &rect, key);
         let _ = DeleteObject(key.into());
 
-        let hollow: HGDIOBJ = GetStockObject(NULL_BRUSH);
-        let old_brush = SelectObject(hdc, hollow);
-        // A dark ring under a bright one, so it shows on both light and dark screens.
-        for (width, inset, color) in [(px(10), px(7), rgb(20, 20, 20)), (px(6), px(7), rgb(255, 196, 0))] {
+        // Red lips with a pale edge round them, so the mark shows on both light and dark screens.
+        let red = CreateSolidBrush(rgb(226, 28, 72));
+        let old_brush = SelectObject(hdc, red.into());
+        for (width, color) in [(px(5), rgb(255, 236, 240)), (px(1), rgb(120, 0, 30))] {
             let pen = CreatePen(PS_SOLID, width, color);
             let old_pen = SelectObject(hdc, pen.into());
-            let _ = Ellipse(hdc, rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset);
+            for lip in crate::kiss::lips(rect.right as f32) {
+                let points: Vec<POINT> = lip.iter().map(|(x, y)| POINT { x: x.round() as i32, y: y.round() as i32 }).collect();
+                let _ = Polygon(hdc, &points);
+            }
             SelectObject(hdc, old_pen);
             let _ = DeleteObject(pen.into());
         }
         SelectObject(hdc, old_brush);
+        let _ = DeleteObject(red.into());
         let _ = EndPaint(hwnd, &ps);
         LRESULT(0)
     }

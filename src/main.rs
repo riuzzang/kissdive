@@ -9,6 +9,7 @@ mod echo;
 mod fast;
 mod fetch;
 mod input;
+mod kiss;
 mod log;
 mod mcp;
 mod overlay;

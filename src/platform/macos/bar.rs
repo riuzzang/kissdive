@@ -1,5 +1,5 @@
 //! macOS: the always-on-top start bar at the top centre of the screen, the menu bar icon with its
-//! menu, and the ring that follows the mouse pointer.
+//! menu, and the kiss mark that follows the mouse pointer.
 
 use anyhow::{anyhow, Context, Result};
 use objc2::rc::Retained;
@@ -31,7 +31,8 @@ const BAR_WIDTH: f64 = 300.0;
 const BAR_HEIGHT: f64 = 40.0;
 /// Space between the menu bar and the bar.
 const BAR_TOP_GAP: f64 = 6.0;
-const RING_SIZE: f64 = 64.0;
+/// The side of the square the kiss mark is drawn in.
+const RING_SIZE: f64 = 58.0;
 /// How often the ring is moved and changes are painted, in seconds.
 const TICK: f64 = 1.0 / 60.0;
 /// Above ordinary windows and the Dock, where the menu bar's own extras are.
@@ -189,15 +190,31 @@ define_class!(
     impl RingView {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
-            let bounds = self.bounds();
-            let inset = 7.0;
-            let circle = draw::rect(inset, inset, bounds.size.width - inset * 2.0, bounds.size.height - inset * 2.0);
-            let path = NSBezierPath::bezierPathWithOvalInRect(circle);
-            // A dark ring under a bright one, so it shows on both light and dark screens.
-            for (width, colour) in [(7.0, draw::color(20, 20, 20)), (4.0, draw::color(255, 196, 0))] {
-                colour.setStroke();
-                path.setLineWidth(width);
+            let side = self.bounds().size.height;
+            let lips: Vec<Retained<NSBezierPath>> = crate::kiss::lips(side as f32)
+                .iter()
+                .map(|lip| {
+                    let path = NSBezierPath::bezierPath();
+                    for (i, (x, y)) in lip.iter().enumerate() {
+                        // The outline has y growing downwards; this view has it growing upwards.
+                        let point = NSPoint::new(f64::from(*x), side - f64::from(*y));
+                        if i == 0 { path.moveToPoint(point) } else { path.lineToPoint(point) }
+                    }
+                    path.closePath();
+                    path
+                })
+                .collect();
+            // Red lips with a pale edge round them, so the mark shows on both light and dark screens.
+            let pale = draw::color(255, 236, 240);
+            pale.setStroke();
+            for path in &lips {
+                path.setLineWidth(4.0);
                 path.stroke();
+            }
+            let red = draw::color(226, 28, 72);
+            red.setFill();
+            for path in &lips {
+                path.fill();
             }
         }
     }
@@ -230,7 +247,12 @@ define_class!(
             crate::overlay::tick();
 
             let mouse = NSEvent::mouseLocation();
-            parts.ring.setFrameOrigin(NSPoint::new(mouse.x - RING_SIZE / 2.0, mouse.y - RING_SIZE / 2.0));
+            // Beside the tip, not over it: what is being clicked stays in view. y grows upwards here.
+            let (right, down) = crate::kiss::OFFSET;
+            parts.ring.setFrameOrigin(NSPoint::new(
+                mouse.x + RING_SIZE * f64::from(right),
+                mouse.y - RING_SIZE * f64::from(down) - RING_SIZE,
+            ));
 
             if DIRTY.swap(false, Ordering::Relaxed) {
                 parts.bar_view.setNeedsDisplay(true);
@@ -272,6 +294,9 @@ define_class!(
                 Some(Choice::ToggleListening) => clicked(),
                 Some(Choice::ToggleBar) if shown => parts.bar.orderOut(None),
                 Some(Choice::ToggleBar) => parts.bar.orderFrontRegardless(),
+                Some(Choice::ToggleAnswers) => {
+                    crate::ui::ANSWERS_ON.fetch_xor(true, Ordering::Relaxed);
+                }
                 Some(Choice::ToggleVoice) => {
                     crate::tts::VOICE_ON.fetch_xor(true, Ordering::Relaxed);
                 }
