@@ -331,7 +331,9 @@ kissdive gives a language model your mouse and keyboard. That is the point, and 
 ## Known limits
 
 - Only Korean and English. One language at a time: it does not follow you when you switch mid-sentence.
-- Primary monitor only.
+- Several screens on Windows: it works on the screen with the window in front, and can look at another
+  one when needed. This was written and tested with one screen only; on a Mac the drawing still shows
+  on the main screen only.
 - Apps that expose little to UI Automation (many Electron apps) need screenshots, which is slower
   and less exact.
 - A pause in the middle of a sentence can split it into two commands.

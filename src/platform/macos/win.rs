@@ -35,6 +35,17 @@ pub fn primary_scale() -> Scale {
     Scale::for_screen(w, h)
 }
 
+/// Which screen the window in front is on is not worked out on a Mac yet: the screen with the
+/// mouse pointer is used instead.
+pub fn front_window_centre() -> Option<(i32, i32)> {
+    None
+}
+
+/// False: the pointer is moved the usual way, which reaches every screen on a Mac.
+pub fn move_pointer(_x: i32, _y: i32) -> Result<bool> {
+    Ok(false)
+}
+
 /// The screen picture has more pixels than the screen has mouse positions on a Retina display;
 /// the picture is shrunk to the size worked out from the mouse's coordinates.
 pub fn capture_scale(_width: u32, _height: u32) -> Scale {
@@ -173,7 +184,7 @@ pub fn launch_app(target: &str) -> Result<String> {
 pub fn ui_tree() -> Result<String> {
     ax::require_trust()?;
     let app = Element::front_app().context("no app is in front")?;
-    let scale = primary_scale();
+    let scale = crate::screen::front_scale();
     let mut lines = Vec::new();
     match app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow")) {
         Some(window) => walk(&window, 0, &scale, &mut lines),

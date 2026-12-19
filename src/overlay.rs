@@ -122,7 +122,10 @@ pub fn publish(shapes: &Value, seconds: Option<f64>) -> Result<usize> {
     let path = file_path();
     std::fs::create_dir_all(path.parent().unwrap()).context("creating work folder")?;
     let seconds = seconds.unwrap_or(DEFAULT_SECONDS).clamp(1.0, MAX_SECONDS);
-    std::fs::write(&path, json!({"shapes": shapes, "seconds": seconds}).to_string())
+    // The bar's process does not know which screen the picture was of: tell it.
+    let s = crate::screen::current_scale();
+    let area = json!([s.left, s.top, s.screen_w, s.screen_h]);
+    std::fs::write(&path, json!({"shapes": shapes, "seconds": seconds, "area": area}).to_string())
         .context("handing over the drawing")?;
     Ok(count)
 }
@@ -193,8 +196,8 @@ pub fn tick() {
     let mut last = LAST_FILE.lock().unwrap();
     if modified.is_some() && modified != *last {
         *last = modified;
-        if let Some((shapes, seconds)) = read_file() {
-            let scale = crate::win::primary_scale();
+        if let Some((shapes, seconds, area)) = read_file() {
+            let scale = area.unwrap_or_else(crate::win::primary_scale);
             let mut scene = SCENE.lock().unwrap();
             scene.shapes = shapes.into_iter().map(|s| to_screen(s, &scale)).collect();
             scene.shapes_until = Some(Instant::now() + Duration::from_secs_f64(seconds));
@@ -226,12 +229,21 @@ pub fn tick() {
     }
 }
 
-fn read_file() -> Option<(Vec<Shape>, f64)> {
+/// The screen a drawing is for, as written by `publish`: left, top, width, height.
+fn parse_area(value: &Value) -> Option<Scale> {
+    let n: Vec<i64> = value.as_array()?.iter().filter_map(Value::as_i64).collect();
+    match n[..] {
+        [left, top, w, h] if w > 0 && h > 0 => Some(Scale::for_area(left as i32, top as i32, w as u32, h as u32)),
+        _ => None,
+    }
+}
+
+fn read_file() -> Option<(Vec<Shape>, f64, Option<Scale>)> {
     let text = std::fs::read_to_string(file_path()).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let shapes = parse_shapes(value.get("shapes")?).ok()?;
     let seconds = value.get("seconds").and_then(Value::as_f64).unwrap_or(DEFAULT_SECONDS);
-    Some((shapes, seconds.clamp(1.0, MAX_SECONDS)))
+    Some((shapes, seconds.clamp(1.0, MAX_SECONDS), value.get("area").and_then(parse_area)))
 }
 
 #[cfg(test)]
@@ -259,6 +271,18 @@ mod tests {
         assert!(parse_shapes(&json!([{"type": "box", "x": 1, "y": 2, "w": 3}])).is_err());
         assert!(parse_shapes(&json!([{"type": "star", "x": 1, "y": 2}])).is_err());
         assert!(parse_shapes(&json!([{"type": "text", "x": 1, "y": 2}])).is_err());
+    }
+
+    #[test]
+    fn a_drawing_says_which_screen_it_is_for() {
+        let scale = parse_area(&json!([-1920, 0, 1920, 1080])).unwrap();
+        assert_eq!((scale.left, scale.top, scale.screen_w, scale.screen_h), (-1920, 0, 1920, 1080));
+        let shape = to_screen(Shape::Circle { x: 784, y: 441, r: 10, label: String::new(), color: 0 }, &scale);
+        let Shape::Circle { x, y, .. } = shape else { panic!() };
+        assert!((x - -960).abs() <= 2 && (y - 540).abs() <= 2, "{x},{y}");
+        assert!(parse_area(&json!([0, 0, 0, 1080])).is_none());
+        assert!(parse_area(&json!([0, 0, 1920])).is_none());
+        assert!(parse_area(&json!("left")).is_none());
     }
 
     #[test]

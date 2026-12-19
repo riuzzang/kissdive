@@ -28,7 +28,7 @@ thread_local! {
 }
 
 const BAR_WIDTH: f64 = 300.0;
-const BAR_HEIGHT: f64 = 40.0;
+const BAR_HEIGHT: f64 = 32.0;
 /// Space between the menu bar and the bar.
 const BAR_TOP_GAP: f64 = 6.0;
 /// The side of the square the kiss mark is drawn in.
@@ -109,11 +109,17 @@ define_class!(
         fn draw_rect(&self, _dirty: NSRect) {
             let bounds = self.bounds();
             let (text, (r, g, b)) = crate::ui::face();
-            let radius = bounds.size.height / 2.0;
+            // A pale edge round the colour, so the bar shows on a dark screen as well as a light one.
+            let inside = draw::rect(1.0, 1.0, bounds.size.width - 2.0, bounds.size.height - 2.0);
+            let radius = inside.size.height / 2.0;
+            let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inside, radius, radius);
             draw::color(r, g, b).setFill();
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds, radius, radius).fill();
+            pill.fill();
+            draw::color(238, 240, 246).setStroke();
+            pill.setLineWidth(2.0);
+            pill.stroke();
 
-            let attributes = draw::text_attributes(14.0, true);
+            let attributes = draw::text_attributes(13.0, true);
             let text = NSString::from_str(&text);
             let line = draw::text_size(&text, &attributes).height.ceil();
             let area = draw::rect(18.0, (bounds.size.height - line) / 2.0, bounds.size.width - 36.0, line);

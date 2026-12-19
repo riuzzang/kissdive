@@ -102,8 +102,8 @@ fn tools() -> Value {
         ),
         tool(
             "screenshot",
-            "Capture the primary monitor as a picture. All x,y in the other tools are in this picture's coordinates.",
-            json!({}),
+            "Capture one screen as a picture. All x,y in the other tools are in this picture's coordinates. With several screens it captures the one with the window in front; pass screen (1 is the main one) to look at another, and x,y are then on that screen.",
+            json!({"screen": {"type": "integer", "description": "which screen, from 1; leave out for the one with the window in front"}}),
             &[],
         ),
         tool(
@@ -199,9 +199,17 @@ fn flag(args: &Value, key: &str) -> bool {
 fn call_tool(name: &str, args: &Value) -> Result<Value> {
     match name {
         "screenshot" => {
-            let shot = screen::capture_primary()?;
+            let number = args.get("screen").and_then(Value::as_u64).map(|n| n as usize);
+            let shot = screen::capture(number)?;
+            let mut said = format!("picture {}x{}", shot.scale.image_w, shot.scale.image_h);
+            if shot.count > 1 {
+                said.push_str(&format!(
+                    " of screen {} of {}. x,y in the other tools are on this screen until the next screenshot or ui_tree.",
+                    shot.number, shot.count
+                ));
+            }
             Ok(json!([
-                {"type": "text", "text": format!("picture {}x{}", shot.scale.image_w, shot.scale.image_h)},
+                {"type": "text", "text": said},
                 {"type": "image", "data": shot.jpeg_base64, "mimeType": "image/jpeg"},
             ]))
         }
@@ -214,13 +222,13 @@ fn call_tool(name: &str, args: &Value) -> Result<Value> {
             }))
         }
         "click" => {
-            let (x, y) = win::primary_scale().to_screen(int(args, "x")?, int(args, "y")?);
+            let (x, y) = screen::current_scale().to_screen(int(args, "x")?, int(args, "y")?);
             let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
             input::click(x, y, button, flag(args, "double"))?;
             Ok(text("clicked"))
         }
         "scroll" => {
-            let (x, y) = win::primary_scale().to_screen(int(args, "x")?, int(args, "y")?);
+            let (x, y) = screen::current_scale().to_screen(int(args, "x")?, int(args, "y")?);
             input::scroll(x, y, int(args, "amount")?, flag(args, "horizontal"))?;
             Ok(text("scrolled"))
         }

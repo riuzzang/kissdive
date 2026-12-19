@@ -7,15 +7,16 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontIndirectW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
-    EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, Polygon, Rectangle,
-    RoundRect, SelectObject, SetBkMode, SetTextColor, DT_CALCRECT, DT_NOPREFIX, DT_SINGLELINE,
+    EndPaint, FillRect, GetMonitorInfoW, GetStockObject, InvalidateRect, LineTo, MonitorFromPoint, MoveToEx,
+    Polygon, Rectangle, RoundRect, SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx, DT_CALCRECT,
+    DT_NOPREFIX, DT_SINGLELINE, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     DT_WORDBREAK, HDC, LOGFONTW, NONANTIALIASED_QUALITY, NULL_BRUSH, PAINTSTRUCT, PS_SOLID,
     TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetSystemMetrics, PostMessageW, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, GetCursorPos, PostMessageW, RegisterClassW,
     SetLayeredWindowAttributes, SetWindowPos, ShowWindow, HWND_TOPMOST, LWA_ALPHA, LWA_COLORKEY,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
     WM_APP, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -41,6 +42,8 @@ pub fn refresh() {
 
 pub unsafe fn create(instance: HINSTANCE) -> Result<()> {
     unsafe {
+        // Over every screen at once, so a drawing can be on any of them.
+        let desk = crate::win::desktop();
         let class = w!("KissdiveOverlay");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(proc),
@@ -53,10 +56,10 @@ pub unsafe fn create(instance: HINSTANCE) -> Result<()> {
             class,
             PCWSTR::null(),
             WS_POPUP,
-            0,
-            0,
-            GetSystemMetrics(SM_CXSCREEN),
-            GetSystemMetrics(SM_CYSCREEN),
+            desk.0,
+            desk.1,
+            desk.2,
+            desk.3,
             None,
             None,
             Some(instance),
@@ -80,7 +83,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 } else {
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    // Sized again each time: a screen may have been plugged in or moved since.
+                    let (left, top, w, h) = crate::win::desktop();
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), left, top, w, h, SWP_NOACTIVATE);
                     let _ = InvalidateRect(Some(hwnd), None, true);
                 }
                 LRESULT(0)
@@ -141,7 +146,19 @@ unsafe fn paint(hwnd: HWND) {
 
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
-        let screen = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+        // Everything below is drawn in desktop coordinates, wherever the window's own corner is.
+        let (left, top, w, h) = crate::win::desktop();
+        let _ = SetViewportOrgEx(hdc, -left, -top, None);
+        let screen = RECT { left, top, right: left + w, bottom: top + h };
+        // The answer panel goes on the screen the mouse pointer is on.
+        let mut pointer = POINT::default();
+        let _ = GetCursorPos(&mut pointer);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let panel = if GetMonitorInfoW(MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            info.rcMonitor
+        } else {
+            screen
+        };
         let key = CreateSolidBrush(KEY);
         FillRect(hdc, &screen, key);
         let _ = DeleteObject(key.into());
@@ -217,14 +234,14 @@ unsafe fn paint(hwnd: HWND) {
         if !answer.is_empty() {
             let answer_font = font(px(20));
             let old = SelectObject(hdc, answer_font.into());
-            let width = (screen.right * 6 / 10).min(px(1000));
+            let width = ((panel.right - panel.left) * 6 / 10).min(px(1000));
             let mut wide: Vec<u16> = answer.encode_utf16().collect();
             let mut size = RECT { left: 0, top: 0, right: width, bottom: 0 };
             DrawTextW(hdc, &mut wide, &mut size, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
             let pad = px(18);
             let (w, h) = (size.right + pad * 2, size.bottom + pad * 2);
-            let left = (screen.right - w) / 2;
-            let top = screen.bottom - h - px(110);
+            let left = panel.left + (panel.right - panel.left - w) / 2;
+            let top = panel.bottom - h - px(110);
 
             let back = CreateSolidBrush(rgb(24, 24, 28));
             let pen = CreatePen(PS_SOLID, px(3), rgb(255, 196, 0));

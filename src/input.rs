@@ -37,13 +37,25 @@ fn glide_to(e: &mut Enigo, x: i32, y: i32) -> Result<()> {
     if distance >= 2.0 {
         let steps = (glide_ms(distance) / STEP_MS) as u32;
         for (px, py) in glide_points(from, (x, y), steps) {
-            e.move_mouse(px, py, Coordinate::Abs)?;
+            place(e, px, py)?;
             sleep(Duration::from_millis(STEP_MS));
         }
     }
     // Always finish with one exact move: it also covers the case where the start was unknown.
-    e.move_mouse(x, y, Coordinate::Abs)?;
+    place(e, x, y)
+}
+
+/// Put the pointer at a place on the desktop, on whichever screen that is.
+fn place(e: &mut Enigo, x: i32, y: i32) -> Result<()> {
+    if !crate::win::move_pointer(x, y)? {
+        e.move_mouse(x, y, Coordinate::Abs)?;
+    }
     Ok(())
+}
+
+/// Where the mouse pointer is on the desktop.
+pub fn pointer() -> Option<(i32, i32)> {
+    enigo().ok()?.location().ok()
 }
 
 pub fn click(x: i32, y: i32, button: &str, double: bool) -> Result<()> {

@@ -57,6 +57,9 @@ Acting:
 same turn: they can run out of order. When a command needs more than one action, put them all in one \
 sequence call, with show_ui_tree set when you need to check the result.
 - Look with ui_tree first (fast, exact). Use screenshot only when ui_tree does not show what you need.
+- There may be several screens. ui_tree and screenshot look at the screen with the window in front, and \
+x,y in every tool are on the screen last looked at. screenshot says which screen it is when there is more \
+than one; pass screen to look at another, or focus_window a window that is on it.
 - launch_app tells you which window is in front afterwards. Before typing or clicking, be sure the \
 right window is in front; use focus_window if it is not.
 - The small bar at the top centre of the screen and the kiss mark beside the mouse pointer belong to \

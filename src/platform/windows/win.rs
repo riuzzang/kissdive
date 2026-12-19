@@ -4,14 +4,19 @@ use anyhow::{anyhow, bail, Context, Result};
 use uiautomation::types::Handle;
 use uiautomation::{UIAutomation, UIElement, UITreeWalker};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
+    MOUSEINPUT,
+};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetSystemMetrics, IsIconic, SetForegroundWindow, ShowWindow,
-    SM_CXSCREEN, SM_CYSCREEN, SW_RESTORE, SW_SHOWNORMAL,
+    GetForegroundWindow, GetSystemMetrics, GetWindowRect, IsIconic, SetForegroundWindow, ShowWindow,
+    SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SW_RESTORE, SW_SHOWNORMAL,
 };
 
 use crate::coords::Scale;
@@ -49,9 +54,57 @@ pub fn primary_scale() -> Scale {
     Scale::for_screen(w.max(1) as u32, h.max(1) as u32)
 }
 
-/// Windows captures the screen in the same pixels the mouse moves in, so nothing to convert.
-pub fn capture_scale(width: u32, height: u32) -> Scale {
-    Scale::for_screen(width, height)
+/// The whole desktop, every screen together: left, top, width, height. The left and top are
+/// negative when a screen sits to the left of or above the main one.
+pub fn desktop() -> (i32, i32, i32, i32) {
+    unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(2),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(2),
+        )
+    }
+}
+
+/// The middle of the window in front, on the desktop: it says which screen is being worked on.
+pub fn front_window_centre() -> Option<(i32, i32)> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut frame = RECT::default();
+        if hwnd.0.is_null() || IsIconic(hwnd).as_bool() || GetWindowRect(hwnd, &mut frame).is_err() {
+            return None;
+        }
+        Some(((frame.left + frame.right) / 2, (frame.top + frame.bottom) / 2))
+    }
+}
+
+/// A place along one side of the desktop in the 0..=65535 units mouse input is given in.
+fn desk_units(v: i32, origin: i32, span: i32) -> i32 {
+    let last = (span as i64 - 1).max(1);
+    (((v - origin) as i64 * 65535 + last / 2) / last) as i32
+}
+
+/// Put the pointer at a place on the desktop, on any screen. True: it was done here.
+pub fn move_pointer(x: i32, y: i32) -> Result<bool> {
+    let (left, top, w, h) = desktop();
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: desk_units(x, left, w),
+                dy: desk_units(y, top, h),
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    if unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) } != 1 {
+        bail!("could not move the mouse pointer");
+    }
+    Ok(true)
 }
 
 fn automation() -> Result<UIAutomation> {
@@ -166,7 +219,8 @@ pub fn ui_tree() -> Result<String> {
         .element_from_handle(Handle::from(hwnd.0 as isize))
         .map_err(|e| anyhow!("foreground window: {e}"))?;
     let walker = auto.get_control_view_walker().map_err(|e| anyhow!("{e}"))?;
-    let scale = primary_scale();
+    // The window in front decides which screen the x,y are on.
+    let scale = crate::screen::front_scale();
     let mut lines = Vec::new();
     walk(&walker, &root, 0, &scale, &mut lines);
     if lines.len() >= MAX_TREE_LINES {
