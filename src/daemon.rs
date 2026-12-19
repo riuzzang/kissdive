@@ -9,6 +9,7 @@ use std::thread;
 
 use crate::audio::{Gate, Heard, Recorder};
 use crate::claude::{Killer, Session};
+use crate::lang::pick;
 use crate::speaker::{self, Speaker};
 use crate::stt::Stt;
 use crate::ui::{self, State};
@@ -106,7 +107,7 @@ pub fn run() -> Result<()> {
                 let job = match job {
                     Job::Enroll(utterances) => {
                         let _ = tx.send(match learn_voice(&mut voice_model, &utterances) {
-                            Ok(()) => Event::Done("목소리를 등록했습니다. 이제 내 목소리만 듣습니다".to_string()),
+                            Ok(()) => Event::Done(pick("목소리를 등록했습니다. 이제 내 목소리만 듣습니다", "Your voice is learned. From now on only you are listened to").to_string()),
                             Err(e) => Event::Failed(format!("{e:#}")),
                         });
                         continue;
@@ -119,7 +120,7 @@ pub fn run() -> Result<()> {
                                     pending = Some((before.clone(), Instant::now() + WAIT_FOR_REST));
                                     Event::Pending(before)
                                 }
-                                None => Event::Done("다른 목소리라 넘겼습니다".to_string()),
+                                None => Event::Done(pick("다른 목소리라 넘겼습니다", "Another voice, so it was skipped").to_string()),
                             });
                             continue;
                         }
@@ -211,7 +212,7 @@ pub fn run() -> Result<()> {
                         if enrolling.take().is_some_and(|e| e.started_recorder) {
                             recorder = None;
                         }
-                        ui::set_state(listening_or_idle(&recorder), "목소리 등록을 그만뒀습니다");
+                        ui::set_state(listening_or_idle(&recorder), pick("목소리 등록을 그만뒀습니다", "Stopped learning your voice"));
                     }
                     Event::Click if recorder.is_some() => {
                         crate::overlay::clear();
@@ -269,7 +270,11 @@ pub fn run() -> Result<()> {
                         match speaker::set_owner_only(on) {
                             Ok(()) => {
                                 crate::log::line(format!("kissdive: owner's voice only: {on}"));
-                                let caption = if on { "이제 내 목소리만 듣습니다" } else { "이제 모든 목소리를 듣습니다" };
+                                let caption = if on {
+                                    pick("이제 내 목소리만 듣습니다", "Only your voice is listened to now")
+                                } else {
+                                    pick("이제 모든 목소리를 듣습니다", "Every voice is listened to now")
+                                };
                                 ui::set_state(listening_or_idle(&recorder), caption);
                             }
                             Err(e) => {
@@ -295,7 +300,7 @@ pub fn run() -> Result<()> {
                         }
                         busy.store(true, Ordering::Relaxed);
                         cancelled = false;
-                        ui::set_state(State::Working, "목소리를 익히는 중…");
+                        ui::set_state(State::Working, pick("목소리를 익히는 중…", "Learning your voice…"));
                         let _ = job_tx.send(Job::Enroll(enrollment.utterances));
                     }
                     Event::Utterance(samples) => {
@@ -324,7 +329,7 @@ pub fn run() -> Result<()> {
                         busy.store(false, Ordering::Relaxed);
                         if cancelled {
                             crate::log::line(format!("kissdive: cancelled"));
-                            ui::set_state(listening_or_idle(&recorder), "중단했습니다");
+                            ui::set_state(listening_or_idle(&recorder), pick("중단했습니다", "Cancelled"));
                         } else {
                             crate::log::line(format!("kissdive: {text}"));
                             ui::set_state(State::Error, &text);
@@ -340,11 +345,11 @@ pub fn run() -> Result<()> {
     thread::spawn(|| {
         if !crate::stt::model_path().exists() {
             crate::log::line("kissdive: downloading the speech model".to_string());
-            ui::set_state(State::Loading, "음성 모델 받는 중 (약 1.1GB, 처음 한 번만)");
+            ui::set_state(State::Loading, pick("음성 모델 받는 중 (약 1.1GB, 처음 한 번만)", "Getting the speech model (about 1.1 GB, once)"));
             match crate::stt::ensure_model(&|done, total| {
                 ui::set_state(State::Loading, &crate::stt::download_caption(done, total));
             }) {
-                Ok(_) => ui::set_state(State::Idle, "준비됐습니다"),
+                Ok(_) => ui::set_state(State::Idle, pick("준비됐습니다", "Ready")),
                 Err(e) => {
                     crate::log::line(format!("kissdive: {e:#}"));
                     ui::set_state(State::Error, &format!("{e:#}"));
@@ -354,10 +359,11 @@ pub fn run() -> Result<()> {
         }
         if !crate::claude::installed() {
             crate::log::line("kissdive: Claude Code was not found".to_string());
-            ui::set_state(State::Error, "Claude Code가 필요합니다");
-            crate::overlay::show_answer(
+            ui::set_state(State::Error, pick("Claude Code가 필요합니다", "Claude Code is needed"));
+            crate::overlay::show_answer(pick(
                 "Claude Code를 찾지 못했습니다. claude.com/claude-code 에서 설치하고 로그인한 뒤 KissDive를 다시 실행해 주세요. 단순 명령(엔터, 복사, 앱 열기)은 지금도 됩니다.",
-            );
+                "Claude Code was not found. Install it from claude.com/claude-code, log in, then start KissDive again. Simple commands (enter, copy, opening an app) work even now.",
+            ));
         }
     });
 
@@ -377,13 +383,20 @@ pub fn run() -> Result<()> {
         });
     }
 
-    crate::log::line(format!("kissdive: 시작했습니다. 막대나 트레이 아이콘을 클릭하면 듣기 시작합니다."));
+    crate::log::line(format!("kissdive: started, language {}. Click the bar or the tray icon to start listening.", crate::lang::code()));
     {
         let tx = tx.clone();
         ui::on_choice(move |choice| {
             let _ = match choice {
                 ui::Choice::EnrollVoice => tx.send(Event::Enroll),
                 ui::Choice::ToggleOwnerOnly => tx.send(Event::OwnerOnly),
+                ui::Choice::ToggleLanguage => {
+                    let new = crate::lang::toggle();
+                    crate::log::line(format!("kissdive: language {new:?}"));
+                    // Paints the bar again, now in the new language.
+                    ui::set_state(ui::state(), pick("이제 한국어로 듣고 답합니다", "Listening and answering in English now"));
+                    Ok(())
+                }
                 // The platform's menu carries the others out itself.
                 _ => Ok(()),
             };
@@ -409,9 +422,15 @@ fn unfinished(text: &str) -> bool {
 fn enroll_caption(seconds: f32) -> String {
     let goal = speaker::ENROLL_SECONDS;
     if seconds <= 0.0 {
-        format!("목소리 등록: 평소 말투로 아무 말이나 {goal:.0}초쯤 해 주세요")
+        pick(
+            format!("목소리 등록: 평소 말투로 아무 말이나 {goal:.0}초쯤 해 주세요"),
+            format!("Learning your voice: say anything, the way you usually talk, for about {goal:.0} s"),
+        )
     } else {
-        format!("목소리 등록 중 {:.0} / {goal:.0}초 · 계속 말해 주세요", seconds.min(goal))
+        pick(
+            format!("목소리 등록 중 {:.0} / {goal:.0}초 · 계속 말해 주세요", seconds.min(goal)),
+            format!("Learning your voice {:.0} / {goal:.0} s · keep talking", seconds.min(goal)),
+        )
     }
 }
 
@@ -535,6 +554,15 @@ fn run_command(
             notes.join("; ")
         )
     };
+    // The language can change between two commands as well.
+    static WAS_ENGLISH: AtomicBool = AtomicBool::new(false);
+    let english = crate::lang::lang() == crate::lang::Lang::En;
+    if english {
+        message = format!("(The user's language is set to English: answer in English.)\n\n{message}");
+    } else if WAS_ENGLISH.load(Ordering::Relaxed) {
+        message = format!("(The user's language is set to Korean again: answer in Korean.)\n\n{message}");
+    }
+    WAS_ENGLISH.store(english, Ordering::Relaxed);
     // The setting can change between two commands, so Claude is told with each one.
     static WAS_QUIET: AtomicBool = AtomicBool::new(false);
     let quiet = !ui::ANSWERS_ON.load(Ordering::Relaxed);
@@ -562,7 +590,7 @@ fn hear(stt: &mut Option<Stt>, samples: &[f32]) -> Result<String> {
         crate::stt::ensure_model(&|done, total| {
             ui::set_state(State::Loading, &crate::stt::download_caption(done, total));
         })?;
-        ui::set_state(State::Loading, "음성 모델 불러오는 중");
+        ui::set_state(State::Loading, pick("음성 모델 불러오는 중", "Loading the speech model"));
         *stt = Some(Stt::load()?);
         ui::set_state(State::Transcribing, "");
     }

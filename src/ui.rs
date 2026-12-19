@@ -5,6 +5,8 @@ use anyhow::Result;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::lang::pick;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
 pub enum State {
@@ -44,14 +46,14 @@ pub fn state() -> State {
 /// The words on the bar and its colour as (red, green, blue).
 pub fn face() -> (String, (u8, u8, u8)) {
     let (label, color) = match state() {
-        State::Idle => ("▶ 시작", (40, 44, 52)),
-        State::Loading => ("준비 중…", (90, 90, 100)),
-        State::Listening => ("● 듣는 중 (클릭하면 멈춤)", (22, 120, 70)),
-        State::Hearing => ("● 말씀하세요…", (200, 60, 50)),
-        State::Transcribing => ("받아쓰는 중…", (160, 110, 20)),
-        State::Working => ("실행 중 (클릭하면 중단)", (30, 90, 190)),
-        State::Error => ("오류", (150, 30, 30)),
-        State::Speaking => ("말하는 중 (클릭하면 멈춤)", (120, 70, 190)),
+        State::Idle => (pick("▶ 시작", "▶ Start"), (40, 44, 52)),
+        State::Loading => (pick("준비 중…", "Getting ready…"), (90, 90, 100)),
+        State::Listening => (pick("● 듣는 중 (클릭하면 멈춤)", "● Listening (click to stop)"), (22, 120, 70)),
+        State::Hearing => (pick("● 말씀하세요…", "● Go ahead…"), (200, 60, 50)),
+        State::Transcribing => (pick("받아쓰는 중…", "Writing it down…"), (160, 110, 20)),
+        State::Working => (pick("실행 중 (클릭하면 중단)", "Working (click to cancel)"), (30, 90, 190)),
+        State::Error => (pick("오류", "Error"), (150, 30, 30)),
+        State::Speaking => (pick("말하는 중 (클릭하면 멈춤)", "Speaking (click to stop)"), (120, 70, 190)),
     };
     let caption = CAPTION.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let text = if caption.is_empty() { label.to_string() } else { format!("{label}  ·  {caption}") };
@@ -79,6 +81,8 @@ pub enum Choice {
     EnrollVoice,
     /// Switch ignoring voices other than the owner's on or off.
     ToggleOwnerOnly,
+    /// Switch between Korean and English.
+    ToggleLanguage,
     OpenLog,
     Quit,
 }
@@ -89,24 +93,31 @@ pub fn menu_items(bar_shown: bool) -> Vec<(Option<Choice>, &'static str)> {
     let voice_on = crate::tts::VOICE_ON.load(Ordering::Relaxed);
     let answers_on = ANSWERS_ON.load(Ordering::Relaxed);
     vec![
-        (Some(Choice::ToggleListening), if listening { "듣기 멈춤" } else { "듣기 시작" }),
+        (Some(Choice::ToggleListening), if listening { pick("듣기 멈춤", "Stop listening") } else { pick("듣기 시작", "Start listening") }),
         (None, ""),
-        (Some(Choice::ToggleBar), if bar_shown { "막대 숨기기" } else { "막대 보이기" }),
-        (Some(Choice::ToggleAnswers), if answers_on { "답변 끄기 (행동만)" } else { "답변 켜기" }),
-        (Some(Choice::ToggleVoice), if voice_on { "음성 답변 끄기" } else { "음성 답변 켜기" }),
+        (Some(Choice::ToggleBar), if bar_shown { pick("막대 숨기기", "Hide the bar") } else { pick("막대 보이기", "Show the bar") }),
+        (Some(Choice::ToggleAnswers), if answers_on { pick("답변 끄기 (행동만)", "Turn answers off (act only)") } else { pick("답변 켜기", "Turn answers on") }),
+        (Some(Choice::ToggleVoice), if voice_on { pick("음성 답변 끄기", "Turn spoken answers off") } else { pick("음성 답변 켜기", "Turn spoken answers on") }),
         (None, ""),
         (
             Some(Choice::EnrollVoice),
-            if crate::speaker::enrolled() { "내 목소리 다시 등록" } else { "내 목소리 등록" },
+            if crate::speaker::enrolled() { pick("내 목소리 다시 등록", "Learn my voice again") } else { pick("내 목소리 등록", "Learn my voice") },
         ),
         (
             Some(Choice::ToggleOwnerOnly),
-            if crate::speaker::owner_only() { "내 목소리만 듣기 끄기" } else { "내 목소리만 듣기 켜기" },
+            if crate::speaker::owner_only() {
+                pick("내 목소리만 듣기 끄기", "Listen to every voice")
+            } else {
+                pick("내 목소리만 듣기 켜기", "Listen to my voice only")
+            },
         ),
         (None, ""),
-        (Some(Choice::OpenLog), "기록 파일 열기"),
+        // Named in the other language, so it can be found by someone who cannot read this one.
+        (Some(Choice::ToggleLanguage), pick("English로 바꾸기", "한국어로 바꾸기 (Korean)")),
         (None, ""),
-        (Some(Choice::Quit), "KissDive 종료"),
+        (Some(Choice::OpenLog), pick("기록 파일 열기", "Open the log file")),
+        (None, ""),
+        (Some(Choice::Quit), pick("KissDive 종료", "Quit KissDive")),
     ]
 }
 
@@ -143,6 +154,7 @@ mod tests {
             Choice::ToggleVoice,
             Choice::EnrollVoice,
             Choice::ToggleOwnerOnly,
+            Choice::ToggleLanguage,
             Choice::OpenLog,
             Choice::Quit,
         ] {

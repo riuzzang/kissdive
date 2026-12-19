@@ -49,8 +49,9 @@ impl Native {
 
     /// Speak and wait until it is finished, or until `stop` turns true.
     pub fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
-        // 412 is Korean; without a Korean voice installed Windows falls back to its default one.
-        let xml = format!("<voice required=\"Language=412\">{}</voice>", escape(text));
+        // 412 is Korean, 409 English; without such a voice installed Windows falls back to its default one.
+        let language = crate::lang::pick("412", "409");
+        let xml = format!("<voice required=\"Language={language}\">{}</voice>", escape(text));
         let flags = (SPF_ASYNC.0 | SPF_IS_XML.0 | SPF_PURGEBEFORESPEAK.0) as u32;
         unsafe {
             self.voice

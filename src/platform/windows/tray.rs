@@ -1,71 +1,45 @@
 //! The icon in the notification area and the menu it shares with the bar's right click.
 
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, Ellipse, GetDC, GetStockObject, PatBlt, ReleaseDC, SelectObject,
-    BLACKNESS, BLACK_BRUSH, BLACK_PEN, PS_SOLID, WHITENESS,
-};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW,
-    SetForegroundWindow, TrackPopupMenu, HICON, ICONINFO, IDI_APPLICATION, MF_SEPARATOR,
-    MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, LoadIconW, LoadImageW,
+    SetForegroundWindow, TrackPopupMenu, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
+    MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WM_APP,
 };
 
-use super::bar::rgb;
 use crate::ui::Choice;
 
 /// Sent to the bar's window when the tray icon is clicked.
 pub const WM_TRAY: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1;
+/// The number build.rs gives the kiss mark inside the program.
+const ICON_RESOURCE: usize = 1;
 
-/// A yellow ring on a dark disc, the same mark as the ring round the pointer.
+/// The kiss mark, the program's own icon, at the size the notification area draws.
 unsafe fn make_icon() -> HICON {
     unsafe {
-        let size = 32;
-        let screen = GetDC(None);
-        let color = CreateCompatibleBitmap(screen, size, size);
-        let mask = CreateBitmap(size, size, 1, 1, None);
-        let dc = CreateCompatibleDC(Some(screen));
-
-        let old = SelectObject(dc, color.into());
-        let _ = PatBlt(dc, 0, 0, size, size, BLACKNESS);
-        let disc = CreateSolidBrush(rgb(24, 24, 28));
-        let ring = CreatePen(PS_SOLID, 5, rgb(255, 196, 0));
-        let (old_brush, old_pen) = (SelectObject(dc, disc.into()), SelectObject(dc, ring.into()));
-        let _ = Ellipse(dc, 3, 3, size - 3, size - 3);
-        let dot = CreateSolidBrush(rgb(255, 196, 0));
-        SelectObject(dc, dot.into());
-        let _ = Ellipse(dc, 12, 12, size - 12, size - 12);
-
-        // In the mask, black is the part that shows.
-        SelectObject(dc, mask.into());
-        let _ = PatBlt(dc, 0, 0, size, size, WHITENESS);
-        SelectObject(dc, GetStockObject(BLACK_BRUSH));
-        SelectObject(dc, GetStockObject(BLACK_PEN));
-        let _ = Ellipse(dc, 1, 1, size - 1, size - 1);
-
-        SelectObject(dc, old_brush);
-        SelectObject(dc, old_pen);
-        SelectObject(dc, old);
-        let _ = DeleteDC(dc);
-        ReleaseDC(None, screen);
-
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: true.into(),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
+        let own = GetModuleHandleW(None).ok().and_then(|module| {
+            LoadImageW(
+                Some(module.into()),
+                PCWSTR(ICON_RESOURCE as *const u16),
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR,
+            )
+            .ok()
         });
-        for object in [disc.into(), ring.into(), dot.into(), color.into(), mask.into()] {
-            let _ = DeleteObject(object);
+        match own {
+            Some(icon) => HICON(icon.0),
+            // Built without its icon: the plain Windows one.
+            None => LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
         }
-        icon.or_else(|_| LoadIconW(None, IDI_APPLICATION)).unwrap_or_default()
     }
 }
 
@@ -84,7 +58,7 @@ pub unsafe fn add(hwnd: HWND) {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY;
         nid.hIcon = make_icon();
-        for (slot, ch) in nid.szTip.iter_mut().zip("KissDive — 클릭: 듣기 시작/멈춤".encode_utf16()) {
+        for (slot, ch) in nid.szTip.iter_mut().zip(crate::lang::pick("KissDive — 클릭: 듣기 시작/멈춤", "KissDive — click: start/stop listening").encode_utf16()) {
             *slot = ch;
         }
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);

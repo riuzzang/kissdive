@@ -29,6 +29,8 @@ app="$work/$name/KissDive.app"
 mkdir -p "$app/Contents/MacOS"
 
 cp "$target_dir/release/kissdive" "$app/Contents/MacOS/KissDive"
+mkdir -p "$app/Contents/Resources"
+cp assets/icon.icns "$app/Contents/Resources/KissDive.icns"
 sed "s/__VERSION__/$version/g" tools/Info.plist > "$app/Contents/Info.plist"
 cp README.md README.ko.md LICENSE "$work/$name/"
 

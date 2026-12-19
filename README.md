@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="96" alt="The KissDive icon: a red kiss mark">
+
 # KissDive
 
 **Talk to your Windows PC. It does what you say, and draws the answer on your screen when you ask.**
@@ -12,8 +14,7 @@ No API key: it uses the Claude Code you already have installed and logged in.
 
 <sub>Unedited apart from a 1.3× speed-up. The four commands ("open the calculator", "work out 12 × 3", "where is the divide button?", "close it") were typed in with `kissdive tell` so the recording needs no sound; spoken commands take the same path once recognised. Yes, it mis-clicks once, notices, and redoes it.</sub>
 
-> **Status: early.** Built in an evening, Windows only, and spoken commands are **Korean only** for
-> now. It works on the author's machine. Expect rough edges.
+> **Status: early.** Built in an evening, Windows only, and it speaks **Korean and English** only. It works on the author's machine. Expect rough edges.
 
 > **macOS support has only just started.** It builds on an Apple Silicon Mac, and typed commands, reading and
 > operating the screen, drawing on the screen and speech recognition have been checked there. Listening through the
@@ -204,7 +205,7 @@ A bar appears at the top centre of the screen.
 | Click while it is listening | Stops listening. |
 | Click while it is working | Stops the running command. |
 | Click, or start talking, while it is speaking | Cuts the speech short. |
-| Right-click the bar or the tray icon | Menu: listen, hide the bar, answers on/off, voice on/off, open the log, quit. |
+| Right-click the bar or the tray icon | Menu: listen, hide the bar, answers on/off, voice on/off, Korean/English, open the log, quit. |
 | Click the tray icon | Same as clicking the bar. |
 
 The first command is slow (the model loads and Claude Code starts). After that the session stays up.
@@ -242,6 +243,7 @@ your Windows settings. The file is either the key alone on one line, or a `.env`
 |---|---|---|
 | `KISSDIVE_MODEL` | Claude model used for commands | `claude-haiku-5-5` |
 | `KISSDIVE_MODEL_PATH` | Full path to a Whisper ggml model | best one found in the models folder |
+| `KISSDIVE_LANG` | `ko` or `en`: the language it listens in, answers in and shows (see below) | the computer's language |
 | `KISSDIVE_ANSWERS` | `off` to start with answers turned off: it only acts (see below) | on |
 | `KISSDIVE_VOICE` | `off` to start with spoken answers turned off (quicker, see below) | on |
 | `KISSDIVE_AEC` | `off` to stop cancelling the PC's own sound from the microphone | on |
@@ -251,9 +253,25 @@ your Windows settings. The file is either the key alone on one line, or a `.env`
 | `KISSDIVE_VOICE_ID` | Which ElevenLabs voice | a Korean female voice |
 | `KISSDIVE_TTS_MODEL` | Which ElevenLabs model | `eleven_flash_v2_5` |
 
+### Language
+
+KissDive works in Korean or English: what it listens for, the quick commands, Claude's answers, the
+voice that reads them, and the words on the bar and in the menu all follow the one setting.
+
+- It starts in Korean when the computer is set to Korean, in English otherwise.
+- Switch from the menu ("English로 바꾸기" / "한국어로 바꾸기 (Korean)"). The choice is remembered.
+- `KISSDIVE_LANG=ko` or `KISSDIVE_LANG=en` overrides both.
+
+Speech is recognised in the language that is switched on, so English spoken while it is set to Korean
+comes out wrong, and the other way round. The quick commands themselves are understood in both
+("엔터", "Enter", "계산기 열어줘", "Open the calculator", "Type hello world").
+
+In English the built-in voice is the computer's English one. With an ElevenLabs key the same voice
+reads both languages; set `KISSDIVE_VOICE_ID` if you want a different one for English.
+
 ### Voice
 
-Out of the box answers are spoken by the Korean voice that ships with Windows; nothing leaves the PC.
+Out of the box answers are spoken by the Korean or English voice that ships with Windows; nothing leaves the PC.
 Set `ELEVENLABS_API_KEY` for a natural voice: the answer text is then sent to ElevenLabs and uses
 your ElevenLabs credits. If the request fails, the Windows voice speaks instead.
 
@@ -312,7 +330,7 @@ kissdive gives a language model your mouse and keyboard. That is the point, and 
 
 ## Known limits
 
-- Spoken commands and the rule list are Korean only.
+- Only Korean and English. One language at a time: it does not follow you when you switch mid-sentence.
 - Primary monitor only.
 - Apps that expose little to UI Automation (many Electron apps) need screenshots, which is slower
   and less exact.

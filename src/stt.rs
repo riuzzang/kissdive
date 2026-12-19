@@ -12,11 +12,15 @@ const MADE_UP: &[&str] = &[
     "시청해주셔서 감사합니다",
     "시청해 주셔서 감사합니다",
     "구독과 좋아요",
-    "MBC 뉴스",
     "한글자막 by",
-    "자막 제공",
-    "감사합니다.",
+    "Thanks for watching",
+    "Thank you for watching",
+    "Please subscribe",
+    "Subtitles by",
 ];
+
+/// Made-up lines short enough to be part of a real sentence: dropped only when they are all there is.
+const MADE_UP_ALONE: &[&str] = &["감사합니다.", "MBC 뉴스", "자막 제공", "Thank you.", "Thank you", "you", "Bye.", "."];
 
 pub fn model_path() -> PathBuf {
     if let Ok(p) = std::env::var("KISSDIVE_MODEL_PATH") {
@@ -45,9 +49,10 @@ pub fn ensure_model(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
 pub fn download_caption(done: u64, total: u64) -> String {
     let mb = |bytes: u64| bytes / (1 << 20);
     if total > 0 {
-        format!("음성 모델 받는 중 {}% ({} / {} MB)", done * 100 / total, mb(done), mb(total))
+        let what = crate::lang::pick("음성 모델 받는 중", "Getting the speech model");
+        format!("{what} {}% ({} / {} MB)", done * 100 / total, mb(done), mb(total))
     } else {
-        format!("음성 모델 받는 중 ({} MB)", mb(done))
+        format!("{} ({} MB)", crate::lang::pick("음성 모델 받는 중", "Getting the speech model"), mb(done))
     }
 }
 
@@ -76,7 +81,7 @@ impl Stt {
         }
         let mut state = self.ctx.create_state().map_err(|e| anyhow!("speech state: {e}"))?;
         let mut params = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 });
-        params.set_language(Some("ko"));
+        params.set_language(Some(crate::lang::code()));
         params.set_n_threads(std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32);
         params.set_no_context(true);
         params.set_suppress_blank(true);
@@ -87,7 +92,10 @@ impl Stt {
         params.set_print_timestamps(false);
         // Names only, to help spelling. Never put a command here: given noise, Whisper repeats this
         // text back, and a repeated "엔터 눌러줘" would be carried out.
-        params.set_initial_prompt("계산기, 크롬, 메모장, 유튜브, 파일 탐색기, 카카오톡.");
+        params.set_initial_prompt(crate::lang::pick(
+            "계산기, 크롬, 메모장, 유튜브, 파일 탐색기, 카카오톡.",
+            "Calculator, Chrome, Notepad, YouTube, File Explorer.",
+        ));
         // Half a second of quiet in front: Whisper tends to mishear a word that starts right at the edge.
         let mut padded = vec![0.0f32; 8000];
         padded.extend_from_slice(samples);
@@ -115,7 +123,8 @@ fn min_level_db() -> f32 {
 
 pub fn clean(text: &str) -> String {
     let text = text.trim();
-    if MADE_UP.iter().any(|m| text == *m || (m.chars().count() > 6 && text.contains(m))) {
+    let lower = text.to_lowercase();
+    if MADE_UP_ALONE.iter().any(|m| lower == m.to_lowercase()) || MADE_UP.iter().any(|m| lower.contains(&m.to_lowercase())) {
         return String::new();
     }
     // Sounds are reported in brackets: (박수), [음악].

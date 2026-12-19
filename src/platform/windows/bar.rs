@@ -316,7 +316,9 @@ unsafe fn show_menu(hwnd: HWND) {
             Some(Choice::ToggleVoice) => {
                 crate::tts::VOICE_ON.fetch_xor(true, Ordering::Relaxed);
             }
-            Some(choice @ (Choice::EnrollVoice | Choice::ToggleOwnerOnly)) => crate::ui::forward(choice),
+            Some(choice @ (Choice::EnrollVoice | Choice::ToggleOwnerOnly | Choice::ToggleLanguage)) => {
+                    crate::ui::forward(choice)
+                }
             Some(Choice::OpenLog) => {
                 let _ = win::launch_app(&crate::log::path().to_string_lossy());
             }

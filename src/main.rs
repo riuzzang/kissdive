@@ -10,6 +10,7 @@ mod fast;
 mod fetch;
 mod input;
 mod kiss;
+mod lang;
 mod log;
 mod mcp;
 mod overlay;
@@ -26,12 +27,15 @@ use anyhow::Result;
 
 fn main() -> Result<()> {
     win::init_dpi();
+    lang::init();
     let mode = std::env::args().nth(1).unwrap_or_default();
     if !matches!(mode.as_str(), "" | "mcp") {
         win::attach_parent_console();
     }
     match mode.as_str() {
         "mcp" => mcp::serve(),
+        // Draw the icon files again: kissdive icon assets
+        "icon" => kiss::write_icons(std::path::Path::new(&std::env::args().nth(2).unwrap_or_else(|| "assets".into()))),
         // Check the speech model on a recording: kissdive stt file.wav (16 kHz mono 16-bit).
         "stt" => {
             let path = std::env::args().nth(2).unwrap_or_default();

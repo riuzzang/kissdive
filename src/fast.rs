@@ -74,6 +74,152 @@ const APPS: &[(&[&str], &str)] = &[
     (&["네이버"], "https://www.naver.com"),
 ];
 
+/// The same commands as they are said in English: lowercase, spaces removed.
+const EN_KEYS: &[(&[&str], &str, u32)] = &[
+    (&["enter", "pressenter", "hitenter", "return"], "enter", 1),
+    (&["tab", "presstab"], "tab", 1),
+    (&["escape", "pressescape"], "esc", 1),
+    (&["space", "spacebar"], "space", 1),
+    (&["backspace"], "backspace", 1),
+    (&["copy", "copyit", "copythat", "copythis"], "ctrl+c", 1),
+    (&["paste", "pasteit", "pastethat"], "ctrl+v", 1),
+    (&["cut", "cutit", "cutthat"], "ctrl+x", 1),
+    (&["undo", "undothat", "undoit"], "ctrl+z", 1),
+    (&["redo", "redothat"], "ctrl+y", 1),
+    (&["selectall", "selecteverything"], "ctrl+a", 1),
+    (&["save", "saveit", "savethis", "savethat"], "ctrl+s", 1),
+    (&["newtab", "opennewtab", "openanewtab"], "ctrl+t", 1),
+    (&["closetab", "closethetab", "closethistab"], "ctrl+w", 1),
+    (&["nexttab"], "ctrl+tab", 1),
+    (&["previoustab", "lasttab"], "ctrl+shift+tab", 1),
+    (&["closewindow", "closethewindow", "closethiswindow", "closethis", "closeit"], "alt+f4", 1),
+    (&["maximize", "maximizewindow", "maximizethewindow", "maximizethis"], "win+up", 1),
+    (&["minimize", "minimizewindow", "minimizethewindow", "minimizethis"], "win+down", 2),
+    (&["showdesktop", "showthedesktop", "desktop", "gotodesktop", "gotothedesktop"], "win+d", 1),
+    (&["switchwindow", "switchwindows", "nextwindow"], "alt+tab", 1),
+    (&["refresh", "reload", "refreshpage", "reloadpage", "refreshthepage", "reloadthepage"], "f5", 1),
+    (&["back", "goback"], "alt+left", 1),
+    (&["forward", "goforward"], "alt+right", 1),
+    (&["scrolldown", "pagedown", "godown"], "pagedown", 1),
+    (&["scrollup", "pageup", "goup"], "pageup", 1),
+    (&["top", "gototop", "gotothetop", "scrolltotop", "scrolltothetop"], "ctrl+home", 1),
+    (&["bottom", "gotobottom", "gotothebottom", "scrolltobottom", "scrolltothebottom"], "ctrl+end", 1),
+    (&["screenshot", "takescreenshot", "takeascreenshot", "capturescreen", "capturethescreen"], "win+shift+s", 1),
+    (&["startmenu", "openstartmenu", "openthestartmenu"], "win", 1),
+    (&["volumeup", "louder", "turnitup", "turnupthevolume", "turnthevolumeup"], "volumeup", 3),
+    (&["volumedown", "quieter", "turnitdown", "turndownthevolume", "turnthevolumedown"], "volumedown", 3),
+    (&["mute", "muteit", "unmute"], "volumemute", 1),
+    (&["play", "pause", "playpause", "resume"], "playpause", 1),
+    (&["nextsong", "nexttrack", "skipsong"], "nexttrack", 1),
+    (&["previoussong", "previoustrack", "lastsong"], "prevtrack", 1),
+];
+
+const EN_APPS: &[(&[&str], &str)] = &[
+    (&["calculator", "calc"], "calc"),
+    (&["notepad"], "notepad"),
+    (&["chrome", "googlechrome"], "chrome"),
+    (&["edge", "microsoftedge"], "msedge"),
+    (&["explorer", "fileexplorer", "files", "mypc", "mycomputer"], "explorer"),
+    (&["paint"], "mspaint"),
+    (&["settings", "windowssettings"], "ms-settings:"),
+    (&["taskmanager"], "taskmgr"),
+    (&["terminal"], "wt"),
+    (&["youtube"], "https://www.youtube.com"),
+    (&["google"], "https://www.google.com"),
+    (&["naver"], "https://www.naver.com"),
+];
+
+#[cfg(target_os = "macos")]
+const EN_MORE_APPS: &[(&[&str], &str)] = &[
+    (&["safari"], "Safari"),
+    (&["finder"], "Finder"),
+    (&["textedit"], "TextEdit"),
+    (&["preview"], "Preview"),
+    (&["systemsettings", "systempreferences"], "System Settings"),
+    (&["activitymonitor"], "Activity Monitor"),
+    (&["notes"], "Notes"),
+    (&["kakaotalk"], "KakaoTalk"),
+];
+#[cfg(not(target_os = "macos"))]
+const EN_MORE_APPS: &[(&[&str], &str)] = &[];
+
+/// Words that are only hesitation or politeness in front of an English command.
+const EN_FILLERS: &[&str] = &["um", "uh", "ok", "okay", "so", "and", "then", "now", "well", "hey", "please", "just", "alright"];
+/// "Can you ..." in front, as pairs of words.
+const EN_ASKING: &[(&str, &str)] = &[("can", "you"), ("could", "you"), ("would", "you"), ("will", "you")];
+const EN_LAUNCH_VERBS: &[&str] = &["open", "launch", "start", "run"];
+
+/// An English command with the hesitation and politeness round it taken off, as lowercase words.
+fn english_words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = text.split_whitespace().map(squash).filter(|w| !w.is_empty()).collect();
+    loop {
+        if words.len() > 1 && EN_FILLERS.contains(&words[0].as_str()) {
+            words.remove(0);
+        } else if words.len() > 2 && EN_ASKING.contains(&(words[0].as_str(), words[1].as_str())) {
+            words.drain(..2);
+        } else {
+            break;
+        }
+    }
+    loop {
+        let n = words.len();
+        if n > 1 && ["please", "now", "thanks"].contains(&words[n - 1].as_str()) {
+            words.pop();
+        } else if n > 2 && [("for", "me"), ("thank", "you")].contains(&(words[n - 2].as_str(), words[n - 1].as_str())) {
+            words.truncate(n - 2);
+        } else {
+            return words;
+        }
+    }
+}
+
+/// "Type hello world." -> the text to type. Only a sentence that starts with the word "type".
+fn english_dictation(text: &str) -> Option<String> {
+    let text = text.trim();
+    // "Type of file?" is a question about something, not dictation.
+    if text.ends_with('?') {
+        return None;
+    }
+    let mut rest = text.trim_end_matches(['.', '!', ',']);
+    loop {
+        let (word, after) = rest.split_once(char::is_whitespace)?;
+        let word = squash(word);
+        if word == "type" {
+            let after = after.trim_start();
+            let body = after.strip_prefix("in ").unwrap_or(after).trim_matches(['"', '\'', '“', '”', '‘', '’', ' ']);
+            return (!body.is_empty()).then(|| body.to_string());
+        }
+        if !EN_FILLERS.contains(&word.as_str()) {
+            return None;
+        }
+        rest = after.trim_start();
+    }
+}
+
+fn match_english(text: &str) -> Option<Action> {
+    if let Some(typed) = english_dictation(text) {
+        return Some(Action::Type(typed));
+    }
+    let words = english_words(text);
+    let core = words.concat();
+    if core.is_empty() || core.chars().count() > 26 {
+        return None;
+    }
+    for (phrases, combo, times) in EN_KEYS {
+        if phrases.contains(&core.as_str()) {
+            return Some(Action::Key { combo, times: *times });
+        }
+    }
+    let (verb, name) = words.split_first()?;
+    if !EN_LAUNCH_VERBS.contains(&verb.as_str()) {
+        return None;
+    }
+    // "open up the calculator app" -> "calculator"
+    let name: Vec<&str> = name.iter().map(String::as_str).filter(|w| !["up", "the", "my", "a"].contains(w)).collect();
+    let name = name.strip_suffix(&["app"]).unwrap_or(&name).concat();
+    EN_APPS.iter().chain(EN_MORE_APPS).find(|(names, _)| names.contains(&name.as_str())).map(|(_, target)| Action::Launch(target))
+}
+
 /// Names people only use on a Mac.
 #[cfg(target_os = "macos")]
 const MORE_APPS: &[(&[&str], &str)] = &[
@@ -237,7 +383,7 @@ pub fn match_command(text: &str) -> Option<Action> {
     let squashed = squash(&strip_fillers(&words).join(" "));
     let core = squashed.as_str();
     if core.is_empty() || core.chars().count() > 14 {
-        return None;
+        return match_english(text);
     }
     let forms = without_endings(core);
 
@@ -262,7 +408,8 @@ pub fn match_command(text: &str) -> Option<Action> {
             }
         }
     }
-    None
+    // Either language is understood whichever one is switched on: the two do not overlap.
+    match_english(text)
 }
 
 /// Do it. Returns the short line to show the user.
@@ -278,11 +425,11 @@ pub fn run(action: &Action) -> Result<String> {
         Action::Launch(target) => {
             let target = native_target(target);
             win::launch_app(target)?;
-            Ok(format!("⚡ {target} 열었습니다"))
+            Ok(crate::lang::pick(format!("⚡ {target} 열었습니다"), format!("⚡ opened {target}")))
         }
         Action::Type(text) => {
             input::type_text(text)?;
-            Ok(format!("⚡ 입력: {text}"))
+            Ok(format!("⚡ {}: {text}", crate::lang::pick("입력", "typed")))
         }
     }
 }
@@ -345,6 +492,47 @@ mod tests {
         assert_eq!(match_command("오늘 회의는 3시입니다 라고 써줘."), Some(Action::Type("오늘 회의는 3시입니다".into())));
         assert_eq!(match_command("책이라고 적어줘"), Some(Action::Type("책".into())));
         assert_eq!(match_command("아이라고 써 줘"), Some(Action::Type("아이".into())));
+    }
+
+    #[test]
+    fn english_keys_with_politeness_round_them() {
+        assert_eq!(match_command("Enter."), key("enter"));
+        assert_eq!(match_command("Okay, press Enter please."), key("enter"));
+        assert_eq!(match_command("Copy that."), key("ctrl+c"));
+        assert_eq!(match_command("Can you paste it?"), key("ctrl+v"));
+        assert_eq!(match_command("Close the window."), key("alt+f4"));
+        assert_eq!(match_command("Um, go back."), key("alt+left"));
+        assert_eq!(match_command("Scroll down for me."), key("pagedown"));
+        assert_eq!(match_command("Take a screenshot."), key("win+shift+s"));
+        assert_eq!(match_command("Turn it up."), Some(Action::Key { combo: "volumeup", times: 3 }));
+    }
+
+    #[test]
+    fn english_launches_and_dictation() {
+        assert_eq!(match_command("Open the calculator."), Some(Action::Launch("calc")));
+        assert_eq!(match_command("Could you open up Chrome, please?"), Some(Action::Launch("chrome")));
+        assert_eq!(match_command("Launch the File Explorer app."), Some(Action::Launch("explorer")));
+        assert_eq!(match_command("Start YouTube."), Some(Action::Launch("https://www.youtube.com")));
+        assert_eq!(match_command("Type hello world."), Some(Action::Type("hello world".into())));
+        assert_eq!(match_command("Okay, type in See you at 3 pm!"), Some(Action::Type("See you at 3 pm".into())));
+    }
+
+    #[test]
+    fn other_english_goes_to_claude() {
+        for text in [
+            "Open Photoshop.",
+            "Open Chrome and search YouTube for cats.",
+            "Close the calculator and focus the editor.",
+            "What type of file is this?",
+            "Type.",
+            "Copy the second paragraph into a new document.",
+            "Don't save this, just close it.",
+            "Play some jazz on YouTube.",
+            "Um.",
+            "Can you help me?",
+        ] {
+            assert_eq!(match_command(text), None, "{text}");
+        }
     }
 
     #[test]

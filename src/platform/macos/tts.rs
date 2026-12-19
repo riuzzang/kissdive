@@ -68,7 +68,8 @@ impl Native {
     /// Speak and wait until it is finished, or until `stop` turns true.
     pub fn say(&self, text: &str, stop: &AtomicBool) -> Result<()> {
         let mut command = Command::new("/usr/bin/say");
-        if self.korean {
+        // In English the Mac's own default voice does the reading.
+        if self.korean && crate::lang::lang() == crate::lang::Lang::Ko {
             command.args(["-v", KOREAN_VOICE]);
         }
         // "--" so that text starting with a dash is not read as an option.

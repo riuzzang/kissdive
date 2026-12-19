@@ -300,7 +300,9 @@ define_class!(
                 Some(Choice::ToggleVoice) => {
                     crate::tts::VOICE_ON.fetch_xor(true, Ordering::Relaxed);
                 }
-                Some(choice @ (Choice::EnrollVoice | Choice::ToggleOwnerOnly)) => crate::ui::forward(choice),
+                Some(choice @ (Choice::EnrollVoice | Choice::ToggleOwnerOnly | Choice::ToggleLanguage)) => {
+                    crate::ui::forward(choice)
+                }
                 Some(Choice::OpenLog) => {
                     let opened = std::process::Command::new("/usr/bin/open").arg(crate::log::path()).spawn();
                     if let Err(e) = opened {
@@ -429,7 +431,7 @@ fn build(mtm: MainThreadMarker, controller: &Controller) -> Result<Parts> {
     // -1 lets the item be as wide as its title.
     let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
     let button = status_item.button(mtm).ok_or_else(|| anyhow!("no room in the menu bar"))?;
-    button.setTitle(&NSString::from_str("◉"));
+    button.setTitle(&NSString::from_str("💋"));
     // SAFETY: `statusClicked:` is defined on the controller and takes the sender as its argument;
     // the controller lives until the program ends.
     unsafe {

@@ -115,9 +115,10 @@ fn threshold() -> f32 {
 pub fn download_caption(done: u64, total: u64) -> String {
     let mb = |bytes: u64| bytes / (1 << 20);
     if total > 0 {
-        format!("목소리 구분 모델 받는 중 {}% ({} / {} MB)", done * 100 / total, mb(done), mb(total))
+        let what = crate::lang::pick("목소리 구분 모델 받는 중", "Getting the voice model");
+        format!("{what} {}% ({} / {} MB)", done * 100 / total, mb(done), mb(total))
     } else {
-        format!("목소리 구분 모델 받는 중 ({} MB)", mb(done))
+        format!("{} ({} MB)", crate::lang::pick("목소리 구분 모델 받는 중", "Getting the voice model"), mb(done))
     }
 }
 
